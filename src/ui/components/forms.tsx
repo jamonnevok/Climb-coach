@@ -407,64 +407,247 @@ export function BenchmarkSheet({ open, onClose, initialType }: { open: boolean; 
 /* ---------------- Pain ---------------- */
 
 const MOMENTS: { value: PainMoment; label: string }[] = [
-  { value: 'warmup', label: 'Warm-up' },
-  { value: 'during', label: 'During' },
-  { value: 'cooldown', label: 'Cool-down' },
-  { value: 'next_morning', label: 'Next morning' },
   { value: 'rest', label: 'At rest' },
+  { value: 'loaded', label: 'Under load' },
+  { value: 'palpation', label: 'Gentle pressure' },
+  { value: 'next_morning', label: 'Next morning' },
+  { value: 'warmup', label: 'Warm-up' },
+  { value: 'during', label: 'During session' },
+  { value: 'cooldown', label: 'Cool-down' },
 ];
 
-export function PainSheet({ open, onClose, location, sessionLogId, initialMoment = 'during' }: { open: boolean; onClose: () => void; location: BodyLocation | null; sessionLogId?: string; initialMoment?: PainMoment }) {
+export function PainSheet({
+  open,
+  onClose,
+  location,
+  sessionLogId,
+  initialMoment = 'during',
+}: {
+  open: boolean;
+  onClose: () => void;
+  location: BodyLocation | null;
+  sessionLogId?: string;
+  initialMoment?: PainMoment;
+}) {
   const { svc, run, d } = useStore();
+
   const [pain, setPain] = useState<number | undefined>(2);
   const [moment, setMoment] = useState<PainMoment>(initialMoment);
   const [flags, setFlags] = useState<RedFlag[]>([]);
   const [grip, setGrip] = useState<Grip | ''>('');
+  const [loadKg, setLoadKg] = useState('');
+  const [edgeMm, setEdgeMm] = useState('');
+  const [exerciseId, setExerciseId] = useState('');
   const [notes, setNotes] = useState('');
+
   if (!location) return null;
-  const toggle = (f: RedFlag) => setFlags(flags.includes(f) ? flags.filter((x) => x !== f) : [...flags, f]);
-  const where = location.region === 'finger' ? `${location.side} ${location.finger} · ${location.structure}` : `${location.side} ${location.region}`;
+
+  const toggle = (f: RedFlag) =>
+    setFlags(
+      flags.includes(f)
+        ? flags.filter((x) => x !== f)
+        : [...flags, f],
+    );
+
+  const where =
+    location.region === 'finger'
+      ? `${location.side} ${location.finger} · ${location.structure}`
+      : `${location.side} ${location.region}`;
+
+  const isLoaded = moment === 'loaded';
+
+  const momentHint =
+    moment === 'rest'
+      ? 'No pressure, massage, movement or external load.'
+      : moment === 'loaded'
+        ? 'Use a repeatable exercise or movement so this can be compared over time.'
+        : moment === 'palpation'
+          ? 'Gentle pressure on the area. This is tracked separately and does not determine recovery progression by itself.'
+          : moment === 'next_morning'
+            ? 'Record the response the morning after loading.'
+            : undefined;
+
+  const parsedLoad =
+    loadKg.trim() === '' ? undefined : Math.max(0, Number(loadKg));
+
+  const parsedEdge =
+    edgeMm.trim() === '' ? undefined : Math.max(0, Number(edgeMm));
+
   return (
-    <Sheet open={open} onClose={onClose} title={`Pain — ${where}`}>
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={`Pain — ${where}`}
+    >
       <div className="space-y-4">
-        <Field label="When">
-          <Segmented value={moment} onChange={setMoment} options={MOMENTS} />
+        <Field label="Pain situation" hint={momentHint}>
+          <Segmented
+            value={moment}
+            onChange={setMoment}
+            options={MOMENTS}
+          />
         </Field>
-        <Field label="Pain (0-10)" hint="≤ 2 and not worse next morning = continue · 3-5 = modify · > 5 or worsening = stop">
-          <Scale10Input value={pain} onChange={setPain} danger />
+
+        <Field
+          label="Pain (0-10)"
+          hint="Recovery decisions consider rest pain, loaded pain and next-morning response separately."
+        >
+          <Scale10Input
+            value={pain}
+            onChange={setPain}
+            danger
+          />
         </Field>
-        {location.region === 'finger' && (
-          <Field label="Aggravating grip (optional)">
-            <select value={grip} onChange={(e) => setGrip(e.target.value as Grip)}>
-              <option value="">—</option>
-              {CLIMB_GRIPS.map((g) => (
-                <option key={g} value={g}>
-                  {GRIP_LABELS[g]}
-                </option>
-              ))}
-            </select>
-          </Field>
+
+        {isLoaded && (
+          <div className="space-y-3 rounded-xl border border-line p-3">
+            <div>
+              <div className="text-sm font-medium">
+                Repeatable load context
+              </div>
+              <div className="text-xs text-muted">
+                Optional, but useful for comparing the same test over time.
+              </div>
+            </div>
+
+            <Field label="Exercise / test">
+              <input
+                value={exerciseId}
+                onChange={(e) => setExerciseId(e.target.value)}
+                placeholder="e.g. open-hand edge lift"
+              />
+            </Field>
+
+            <Field label="External load / measured force (kg)">
+              <input
+                type="number"
+                min="0"
+                step="0.5"
+                value={loadKg}
+                onChange={(e) => setLoadKg(e.target.value)}
+                placeholder="e.g. 10"
+              />
+            </Field>
+
+            {location.region === 'finger' && (
+              <Field label="Edge size (mm)">
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={edgeMm}
+                  onChange={(e) => setEdgeMm(e.target.value)}
+                  placeholder="e.g. 20"
+                />
+              </Field>
+            )}
+          </div>
         )}
+
+        {location.region === 'finger' &&
+          (isLoaded ||
+            moment === 'during' ||
+            moment === 'warmup' ||
+            moment === 'cooldown') && (
+            <Field label="Grip (optional)">
+              <select
+                value={grip}
+                onChange={(e) =>
+                  setGrip(e.target.value as Grip)
+                }
+              >
+                <option value="">—</option>
+                {CLIMB_GRIPS.map((g) => (
+                  <option key={g} value={g}>
+                    {GRIP_LABELS[g]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+
         <Field label="Red flags">
           <div className="space-y-1">
-            {(Object.keys(RED_FLAG_LABELS) as RedFlag[]).filter((f) => f !== 'no_improvement_2w').map((f) => (
-              <label key={f} className="flex items-center gap-3 min-h-[40px]">
-                <input type="checkbox" checked={flags.includes(f)} onChange={() => toggle(f)} />
-                <span className="text-sm">{RED_FLAG_LABELS[f]}</span>
-              </label>
-            ))}
+            {(Object.keys(RED_FLAG_LABELS) as RedFlag[])
+              .filter((f) => f !== 'no_improvement_2w')
+              .map((f) => (
+                <label
+                  key={f}
+                  className="flex items-center gap-3 min-h-[40px]"
+                >
+                  <input
+                    type="checkbox"
+                    checked={flags.includes(f)}
+                    onChange={() => toggle(f)}
+                  />
+                  <span className="text-sm">
+                    {RED_FLAG_LABELS[f]}
+                  </span>
+                </label>
+              ))}
           </div>
         </Field>
+
         <Field label="Notes">
-          <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          <textarea
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
         </Field>
+
         <Button
           className="w-full"
           onClick={() =>
             void run(async () => {
-              await svc.savePain({ date: d.today, at: new Date().toISOString(), location, moment, pain: pain ?? 0, redFlags: flags, aggravatingGrip: grip || undefined, sessionLogId, notes: notes || undefined });
+              await svc.savePain({
+                date: d.today,
+                at: new Date().toISOString(),
+                location,
+                moment,
+                pain: Math.max(
+                  0,
+                  Math.min(10, pain ?? 0),
+                ),
+                redFlags: flags,
+
+                aggravatingGrip:
+                  grip || undefined,
+
+                grip:
+                  isLoaded && grip
+                    ? grip
+                    : undefined,
+
+                loadKg:
+                  isLoaded &&
+                  parsedLoad !== undefined &&
+                  Number.isFinite(parsedLoad)
+                    ? parsedLoad
+                    : undefined,
+
+                edgeMm:
+                  isLoaded &&
+                  parsedEdge !== undefined &&
+                  Number.isFinite(parsedEdge)
+                    ? parsedEdge
+                    : undefined,
+
+                exerciseId:
+                  isLoaded && exerciseId.trim()
+                    ? exerciseId.trim()
+                    : undefined,
+
+                sessionLogId,
+                notes: notes || undefined,
+              });
+
               onClose();
-            }, flags.length ? 'Saved — red flag: see a physio before loading this again.' : 'Saved')
+            },
+            flags.length
+              ? 'Saved — red flag: see a physio before loading this again.'
+              : 'Saved',
+            )
           }
         >
           Save
