@@ -138,3 +138,150 @@ export function protocolFor(l: BodyLocation): string | null {
   if (l.region === 'shoulder') return 'shoulder';
   return null;
 }
+
+/* ------------------------------------------------------------------ */
+/* Progressive injury recovery                                        */
+/* ------------------------------------------------------------------ */
+
+export interface RecoveryStageCriteria {
+  /** Minimum exposure to the stage. Time alone never enables progression. */
+  minDays: number;
+  maxRestPain?: number;
+  maxLoadedPain?: number;
+  requireStableNextMorning?: boolean;
+  requiredToleratedLoads?: number;
+}
+
+export interface RecoveryProgressionResult {
+  eligible: boolean;
+  reasons: string[];
+  missingData: string[];
+  evaluatedAt: ISODate;
+  restPain: number | null;
+  loadedPain: number | null;
+  palpationPain: number | null;
+  toleratedLoads: number;
+}
+
+/**
+ * Decide whether the current recovery stage may progress.
+ *
+ * Deliberately conservative:
+ * - red flags always block;
+ * - time is only a minimum exposure requirement;
+ * - rest and loaded pain are evaluated separately;
+ * - next-morning worsening blocks;
+ * - palpation is reported but is not, by itself, a progression gate.
+ */
+export function evaluateRecoveryProgression(
+  injury: import('../data/schema').InjuryEpisode,
+  entries: PainEntry[],
+  asOf: ISODate,
+  criteria: RecoveryStageCriteria,
+): RecoveryProgressionResult {
+  const stageStart = injury.stageStartedAt ?? injury.start;
+
+  const relevant = entries
+    .filter(
+      (e) =>
+        !e.deleted &&
+        e.date >= stageStart &&
+        e.date <= asOf &&
+        locationKey(e.location) === locationKey(injury.location),
+    )
+    .sort((a, b) => a.at.localeCompare(b.at));
+
+  const latest = (moments: PainEntry['moment'][]) => {
+    const xs = relevant.filter((e) => moments.includes(e.moment));
+    return xs.length ? xs[xs.length - 1] : undefined;
+  };
+
+  const rest = latest(['rest']);
+
+  // Prefer the explicit v2 loaded observation.
+  // Legacy in-session pain remains usable for old records.
+  const loaded = latest(['loaded']) ?? latest(['during']);
+
+  const palpation = latest(['palpation']);
+
+  const mornings = relevant.filter((e) => e.moment === 'next_morning');
+  const lastMorning = mornings[mornings.length - 1];
+  const previousMorning = mornings[mornings.length - 2];
+
+  const redFlags = [...new Set(relevant.flatMap((e) => e.redFlags))];
+
+  const maxRest = criteria.maxRestPain ?? 2;
+  const maxLoaded = criteria.maxLoadedPain ?? 2;
+  const requireMorning = criteria.requireStableNextMorning ?? true;
+  const requiredLoads = criteria.requiredToleratedLoads ?? 1;
+
+  const toleratedLoads = relevant.filter(
+    (e) =>
+      (e.moment === 'loaded' || e.moment === 'during') &&
+      e.pain <= maxLoaded &&
+      e.redFlags.length === 0,
+  ).length;
+
+  const reasons: string[] = [];
+  const missingData: string[] = [];
+
+  if (redFlags.length) {
+    reasons.push(
+      `Red flag present: ${redFlags.map((f) => RED_FLAG_LABELS[f]).join(', ')}.`,
+    );
+  }
+
+  if (!rest) {
+    missingData.push('Pain at rest');
+  } else if (rest.pain > maxRest) {
+    reasons.push(`Rest pain ${rest.pain}/10 is above ${maxRest}/10.`);
+  }
+
+  if (!loaded) {
+    missingData.push('Pain under a repeatable load');
+  } else if (loaded.pain > maxLoaded) {
+    reasons.push(`Loaded pain ${loaded.pain}/10 is above ${maxLoaded}/10.`);
+  }
+
+  if (toleratedLoads < requiredLoads) {
+    reasons.push(
+      `${toleratedLoads}/${requiredLoads} required tolerated loaded exposures recorded.`,
+    );
+  }
+
+  if (requireMorning) {
+    if (!lastMorning) {
+      missingData.push('Next-morning response after loading');
+    } else {
+      let worse = false;
+
+      if (previousMorning) {
+        worse = lastMorning.pain > previousMorning.pain;
+      } else if (rest) {
+        worse = lastMorning.pain > rest.pain;
+      }
+
+      if (worse) {
+        reasons.push('Symptoms were worse the next morning.');
+      }
+    }
+  }
+
+  const daysInStage = diffDays(stageStart, asOf);
+  if (daysInStage < criteria.minDays) {
+    reasons.push(
+      `Minimum stage exposure not reached (${daysInStage}/${criteria.minDays} days).`,
+    );
+  }
+
+  return {
+    eligible: reasons.length === 0 && missingData.length === 0,
+    reasons,
+    missingData,
+    evaluatedAt: asOf,
+    restPain: rest?.pain ?? null,
+    loadedPain: loaded?.pain ?? null,
+    palpationPain: palpation?.pain ?? null,
+    toleratedLoads,
+  };
+}
