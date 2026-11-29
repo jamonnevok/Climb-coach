@@ -37,6 +37,8 @@ import {
   type GeneratorInput,
 } from '../engine/planGenerator';
 import { recordVersion, setSessionStatus, validateAll, validateWeek, allSessions } from '../engine/planOps';
+import { effectiveInjuryConstraint } from '../engine/injuryConstraints';
+import { adaptSessionForInjuries } from '../engine/injuryPlanAdapter';
 import { isHigh } from '../engine/planRules';
 import { setsByExercise, suggestProgression } from '../engine/progression';
 import { buildWeeklyReview, countFailedProgressions } from '../engine/weeklyReview';
@@ -107,8 +109,155 @@ export class Services {
     return this.repo.save('pain', p);
   }
 
-  saveInjury(i: Draft<InjuryEpisode> | InjuryEpisode) {
-    return this.repo.save('injuries', i);
+  async saveInjury(
+    i: Draft<InjuryEpisode> | InjuryEpisode,
+  ): Promise<InjuryEpisode> {
+    const saved = await this.repo.save('injuries', i);
+
+    /*
+     * Rebuild from the normal generator before imposing current injury
+     * constraints. This prevents cumulative degradation: exercises removed
+     * at an early stage remain available when a later stage relaxes.
+     */
+    const { data, d } = await this.derived();
+
+    if (!d.plan) return saved;
+
+    const normal = generatePlan(
+      this.generatorInput(data, d, {
+        previous: d.plan,
+      }),
+    );
+
+    /*
+     * Preserve immutable history. The generator provides future baseline
+     * sessions; completed sessions and sessions before today come from the
+     * currently stored plan.
+     */
+    const historical = allSessions(d.plan).filter(
+      (session) =>
+        session.status === 'done' ||
+        session.date < d.today,
+    );
+
+    const historicalById = new Map(
+      historical.map((session) => [
+        session.id,
+        session,
+      ]),
+    );
+
+    const historicalByDateKind = new Map(
+      historical.map((session) => [
+        `${session.date}|${session.kind}`,
+        session,
+      ]),
+    );
+
+    const constraint = effectiveInjuryConstraint(
+      data.injuries,
+      d.painEvals,
+    );
+
+    const weeks = normal.weeks.map((week) => {
+      const decisions: string[] = [];
+
+      const sessions = week.sessions.map((session) => {
+        const previous =
+          historicalById.get(session.id) ??
+          historicalByDateKind.get(
+            `${session.date}|${session.kind}`,
+          );
+
+        if (previous) return previous;
+
+        if (
+          session.date < d.today ||
+          session.status !== 'planned'
+        ) {
+          return session;
+        }
+
+        const adapted = adaptSessionForInjuries(
+          session,
+          constraint,
+          d.lib,
+          d.ctx,
+        );
+
+        if (adapted.changed) {
+          const removed = adapted.decisions
+            .filter(
+              (decision) =>
+                decision.action === 'remove',
+            )
+            .map(
+              (decision) =>
+                d.lib.get(decision.exerciseId)?.name ??
+                decision.exerciseId,
+            );
+
+          if (removed.length) {
+            decisions.push(
+              `${session.date}: removed ${removed.join(', ')}.`,
+            );
+          }
+        }
+
+        return adapted.session;
+      });
+
+      return {
+        ...week,
+        sessions,
+        validated: false,
+        validatedAt: null,
+        notes: [
+          ...(week.notes ?? []),
+          ...(decisions.length
+            ? [
+                'Training adapted for active injury constraints.',
+                ...decisions,
+              ]
+            : []),
+        ],
+      };
+    });
+
+    const adaptedPlan: Plan = {
+      ...normal,
+      id: d.plan.id,
+      createdAt: d.plan.createdAt,
+      version: d.plan.version,
+      status: d.plan.status,
+      weeks,
+    };
+
+    const activeLabels = data.injuries
+      .filter(
+        (injury) =>
+          !injury.deleted &&
+          injury.status !== 'resolved',
+      )
+      .map((injury) => {
+        const location = injury.location;
+
+        if (location.region === 'finger') {
+          return `${location.side} ${location.finger} ${location.structure}`;
+        }
+
+        return `${location.side} ${location.region}`;
+      });
+
+    await this.persistPlan(
+      adaptedPlan,
+      activeLabels.length
+        ? `Training adapted for active injury: ${activeLabels.join(', ')}`
+        : 'Normal training restored after injury update',
+      'generator',
+    );
+
+    return saved;
   }
 
   saveForceCurve(c: Draft<ForceCurve>) {
