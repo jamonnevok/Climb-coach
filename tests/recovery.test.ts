@@ -35,6 +35,7 @@ let n = 0;
 function pain(
   date: string,
   moment: PainMoment,
+  situation: PainEntry['situation'],
   value: number,
   redFlags: RedFlag[] = [],
 ): PainEntry {
@@ -46,6 +47,7 @@ function pain(
     at: `${date}T12:00:00Z`,
     location,
     moment,
+    situation,
     pain: value,
     redFlags,
   };
@@ -60,11 +62,11 @@ const criteria = {
 };
 
 const good = () => [
-  pain('2026-11-17', 'loaded', 2),
-  pain('2026-11-18', 'next_morning', 1),
-  pain('2026-11-19', 'rest', 1),
-  pain('2026-11-19', 'loaded', 1),
-  pain('2026-11-20', 'next_morning', 1),
+  pain('2026-11-17', 'during', 'loaded', 2),
+  pain('2026-11-18', 'next_morning', 'loaded', 1),
+  pain('2026-11-19', 'during', 'rest', 1),
+  pain('2026-11-19', 'during', 'loaded', 1),
+  pain('2026-11-20', 'next_morning', 'loaded', 1),
 ];
 
 describe('recovery progression', () => {
@@ -94,7 +96,7 @@ describe('recovery progression', () => {
 
   it('blocks rest pain above threshold', () => {
     const xs = good();
-    xs.push(pain('2026-11-20', 'rest', 3));
+    xs.push(pain('2026-11-20', 'during', 'rest', 3));
 
     expect(
       evaluateRecoveryProgression(
@@ -108,7 +110,7 @@ describe('recovery progression', () => {
 
   it('blocks loaded pain above threshold', () => {
     const xs = good();
-    xs.push(pain('2026-11-20', 'loaded', 3));
+    xs.push(pain('2026-11-20', 'during', 'loaded', 3));
 
     expect(
       evaluateRecoveryProgression(
@@ -122,7 +124,7 @@ describe('recovery progression', () => {
 
   it('blocks red flags', () => {
     const xs = good();
-    xs.push(pain('2026-11-20', 'rest', 1, ['swelling']));
+    xs.push(pain('2026-11-20', 'during', 'rest', 1, ['swelling']));
 
     expect(
       evaluateRecoveryProgression(
@@ -136,7 +138,7 @@ describe('recovery progression', () => {
 
   it('blocks worsening next-morning symptoms', () => {
     const xs = good();
-    xs.push(pain('2026-11-21', 'next_morning', 4));
+    xs.push(pain('2026-11-21', 'next_morning', 'loaded', 4));
 
     const result = evaluateRecoveryProgression(
       injury,
@@ -153,7 +155,7 @@ describe('recovery progression', () => {
 
   it('tracks palpation pain without using it alone as a gate', () => {
     const xs = good();
-    xs.push(pain('2026-11-20', 'palpation', 7));
+    xs.push(pain('2026-11-20', 'during', 'palpation', 7));
 
     const result = evaluateRecoveryProgression(
       injury,
@@ -168,9 +170,9 @@ describe('recovery progression', () => {
 
   it('requires the configured number of tolerated loaded exposures', () => {
     const xs = [
-      pain('2026-11-19', 'rest', 1),
-      pain('2026-11-19', 'loaded', 1),
-      pain('2026-11-20', 'next_morning', 1),
+      pain('2026-11-19', 'during', 'rest', 1),
+      pain('2026-11-19', 'during', 'loaded', 1),
+      pain('2026-11-20', 'next_morning', 'loaded', 1),
     ];
 
     const result = evaluateRecoveryProgression(

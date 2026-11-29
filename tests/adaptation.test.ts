@@ -83,6 +83,7 @@ describe('early deload triggers', () => {
   it('rising finger pain counts as a trigger', () => {
     const pe = (date: string, pain: number): PainEntry => ({
       id: date + pain, createdAt: '', updatedAt: '', date, at: `${date}T18:00:00Z`, moment: 'during', pain, redFlags: [],
+      situation: 'loaded',
       location: { region: 'finger', side: 'right', finger: 'middle', structure: 'A2' },
     });
     const pain = [pe('2026-11-24', 2), pe('2026-11-25', 3), pe('2026-11-26', 4)];
@@ -111,6 +112,7 @@ describe('readiness proposals', () => {
 
 describe('pain proposals', () => {
   const pe = (date: string, pain: number, moment: PainEntry['moment'] = 'during', redFlags: PainEntry['redFlags'] = []): PainEntry => ({
+  situation: 'loaded',
     id: `${date}${moment}${pain}`, createdAt: '', updatedAt: '', date, at: `${date}T${moment === 'next_morning' ? '07' : '19'}:00:00Z`, moment, pain, redFlags,
     location: { region: 'finger', side: 'right', finger: 'ring', structure: 'A2' }, aggravatingGrip: 'full_crimp',
   });

@@ -496,7 +496,9 @@ export type PainMoment =
   | 'warmup'
   | 'during'
   | 'cooldown'
-  | 'next_morning'
+  | 'next_morning';
+
+export type PainSituation =
   | 'rest'
   | 'loaded'
   | 'palpation';
@@ -513,6 +515,8 @@ export interface PainEntry extends BaseRecord {
   at: ISODateTime;
   location: BodyLocation;
   moment: PainMoment;
+  /** Loading context, independent from when the observation was made. */
+  situation: PainSituation;
   pain: Pain10;
   redFlags: RedFlag[];
   aggravatingGrip?: Grip;

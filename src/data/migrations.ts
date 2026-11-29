@@ -127,6 +127,34 @@ function normaliseV0toV1(s: RawSnapshot): RawSnapshot {
  */
 function migrateV1toV2(s: RawSnapshot): RawSnapshot {
   const stores = { ...(s.stores ?? {}) };
+
+  stores.pain = (stores.pain ?? []).filter(isObj).map((row) => {
+    const r: Rec = { ...row };
+    const legacyMoment = r.moment;
+
+    const situation =
+      r.situation === 'rest' ||
+      r.situation === 'loaded' ||
+      r.situation === 'palpation'
+        ? r.situation
+        : legacyMoment === 'rest'
+          ? 'rest'
+          : 'loaded';
+
+    const moment =
+      legacyMoment === 'warmup' ||
+      legacyMoment === 'during' ||
+      legacyMoment === 'cooldown' ||
+      legacyMoment === 'next_morning'
+        ? legacyMoment
+        : 'next_morning';
+
+    return {
+      ...r,
+      moment,
+      situation,
+    };
+  });
   stores.injuries = (stores.injuries ?? []).filter(isObj).map((row) => {
     const r: Rec = { ...row };
     const hasProtocol = typeof r.protocolId === 'string' && r.protocolId.length > 0;

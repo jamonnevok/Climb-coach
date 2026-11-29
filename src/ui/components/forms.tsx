@@ -1,7 +1,7 @@
 /** Data-entry sheets: check-in, sleep, quick log, climb, benchmark, pain. */
 import { useState } from 'react';
 import { RED_FLAG_LABELS } from '../../engine/pain';
-import { FRONT_LEVER_LEVELS, type Angle, type BenchmarkType, type BodyLocation, type ClimbLog, type Grip, type PainMoment, type RedFlag, type Scale5, type SessionKind } from '../../data/schema';
+import { FRONT_LEVER_LEVELS, type Angle, type BenchmarkType, type BodyLocation, type ClimbLog, type Grip, type PainMoment, type PainSituation, type RedFlag, type Scale5, type SessionKind } from '../../data/schema';
 import { FONT_GRADES, SPORT_GRADES } from '../../lib/grades';
 import { estimate1RMAdded } from '../../engine/assessment';
 import { useStore } from '../store';
@@ -407,13 +407,19 @@ export function BenchmarkSheet({ open, onClose, initialType }: { open: boolean; 
 /* ---------------- Pain ---------------- */
 
 const MOMENTS: { value: PainMoment; label: string }[] = [
-  { value: 'rest', label: 'At rest' },
-  { value: 'loaded', label: 'Under load' },
-  { value: 'palpation', label: 'Gentle pressure' },
-  { value: 'next_morning', label: 'Next morning' },
   { value: 'warmup', label: 'Warm-up' },
   { value: 'during', label: 'During session' },
   { value: 'cooldown', label: 'Cool-down' },
+  { value: 'next_morning', label: 'Next morning' },
+];
+
+const PAIN_SITUATIONS: {
+  value: PainSituation;
+  label: string;
+}[] = [
+  { value: 'rest', label: 'At rest' },
+  { value: 'loaded', label: 'Under load' },
+  { value: 'palpation', label: 'Gentle pressure' },
 ];
 
 export function PainSheet({
@@ -432,7 +438,13 @@ export function PainSheet({
   const { svc, run, d } = useStore();
 
   const [pain, setPain] = useState<number | undefined>(2);
-  const [moment, setMoment] = useState<PainMoment>(initialMoment);
+  const [moment, setMoment] = useState<PainMoment>(
+    ['warmup', 'during', 'cooldown', 'next_morning'].includes(initialMoment)
+      ? initialMoment
+      : 'during',
+  );
+  const [situation, setSituation] =
+    useState<PainSituation>('loaded');
   const [flags, setFlags] = useState<RedFlag[]>([]);
   const [grip, setGrip] = useState<Grip | ''>('');
   const [loadKg, setLoadKg] = useState('');
@@ -454,18 +466,14 @@ export function PainSheet({
       ? `${location.side} ${location.finger} · ${location.structure}`
       : `${location.side} ${location.region}`;
 
-  const isLoaded = moment === 'loaded';
+  const isLoaded = situation === 'loaded';
 
-  const momentHint =
-    moment === 'rest'
+  const situationHint =
+    situation === 'rest'
       ? 'No pressure, massage, movement or external load.'
-      : moment === 'loaded'
+      : situation === 'loaded'
         ? 'Use a repeatable exercise or movement so this can be compared over time.'
-        : moment === 'palpation'
-          ? 'Gentle pressure on the area. This is tracked separately and does not determine recovery progression by itself.'
-          : moment === 'next_morning'
-            ? 'Record the response the morning after loading.'
-            : undefined;
+        : 'Gentle pressure on the area. Tracked separately and not used alone to determine recovery progression.';
 
   const parsedLoad =
     loadKg.trim() === '' ? undefined : Math.max(0, Number(loadKg));
@@ -480,11 +488,25 @@ export function PainSheet({
       title={`Pain — ${where}`}
     >
       <div className="space-y-4">
-        <Field label="Pain situation" hint={momentHint}>
+        <Field
+          label="Moment"
+          hint="When is the pain being assessed?"
+        >
           <Segmented
             value={moment}
             onChange={setMoment}
             options={MOMENTS}
+          />
+        </Field>
+
+        <Field
+          label="Situation"
+          hint={situationHint}
+        >
+          <Segmented
+            value={situation}
+            onChange={setSituation}
+            options={PAIN_SITUATIONS}
           />
         </Field>
 
@@ -545,10 +567,7 @@ export function PainSheet({
         )}
 
         {location.region === 'finger' &&
-          (isLoaded ||
-            moment === 'during' ||
-            moment === 'warmup' ||
-            moment === 'cooldown') && (
+          isLoaded && (
             <Field label="Grip (optional)">
               <select
                 value={grip}
@@ -605,6 +624,7 @@ export function PainSheet({
                 at: new Date().toISOString(),
                 location,
                 moment,
+                situation,
                 pain: Math.max(
                   0,
                   Math.min(10, pain ?? 0),

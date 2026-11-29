@@ -50,7 +50,7 @@ describe('UI smoke', () => {
     await svc.generatePlan();
     await svc.validateAllWeeks();
     await svc.saveCheckin({ date: '2026-11-24', sleepQuality: 3, fatigue: 2, soreness: 3, stress: 3, motivation: 4, fingerStatus: 2 });
-    await svc.savePain({ date: '2026-11-24', at: '2026-11-24T07:00:00Z', location: { region: 'finger', side: 'right', finger: 'ring', structure: 'A2' }, moment: 'next_morning', pain: 4, redFlags: [] });
+    await svc.savePain({ date: '2026-11-24', at: '2026-11-24T07:00:00Z', location: { region: 'finger', side: 'right', finger: 'ring', structure: 'A2' }, moment: 'next_morning', situation: 'loaded', pain: 4, redFlags: [] });
     await svc.saveInjury({ start: '2026-10-01', end: null, location: { region: 'finger', side: 'right', finger: 'ring', structure: 'A2' }, cause: 'crimp', status: 'active', protocolId: 'pulley_strain', protocolStage: 2 });
     await svc.refreshProposals();
     init = await svc.derived();

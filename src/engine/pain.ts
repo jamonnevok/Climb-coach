@@ -191,20 +191,22 @@ export function evaluateRecoveryProgression(
     )
     .sort((a, b) => a.at.localeCompare(b.at));
 
-  const latest = (moments: PainEntry['moment'][]) => {
-    const xs = relevant.filter((e) => moments.includes(e.moment));
+  const latestSituation = (
+    situation: PainEntry['situation'],
+  ) => {
+    const xs = relevant.filter(
+      (e) => e.situation === situation,
+    );
     return xs.length ? xs[xs.length - 1] : undefined;
   };
 
-  const rest = latest(['rest']);
+  const rest = latestSituation('rest');
+  const loaded = latestSituation('loaded');
+  const palpation = latestSituation('palpation');
 
-  // Prefer the explicit v2 loaded observation.
-  // Legacy in-session pain remains usable for old records.
-  const loaded = latest(['loaded']) ?? latest(['during']);
-
-  const palpation = latest(['palpation']);
-
-  const mornings = relevant.filter((e) => e.moment === 'next_morning');
+  const mornings = relevant.filter(
+    (e) => e.moment === 'next_morning',
+  );
   const lastMorning = mornings[mornings.length - 1];
   const previousMorning = mornings[mornings.length - 2];
 
@@ -217,7 +219,8 @@ export function evaluateRecoveryProgression(
 
   const toleratedLoads = relevant.filter(
     (e) =>
-      (e.moment === 'loaded' || e.moment === 'during') &&
+      e.situation === 'loaded' &&
+      e.moment !== 'next_morning' &&
       e.pain <= maxLoaded &&
       e.redFlags.length === 0,
   ).length;
@@ -257,8 +260,19 @@ export function evaluateRecoveryProgression(
 
       if (previousMorning) {
         worse = lastMorning.pain > previousMorning.pain;
-      } else if (rest) {
-        worse = lastMorning.pain > rest.pain;
+      } else {
+        const priorSameSituation = relevant
+          .filter(
+            (e) =>
+              e.situation === lastMorning.situation &&
+              e.at < lastMorning.at &&
+              e.moment !== 'next_morning',
+          )
+          .pop();
+
+        if (priorSameSituation) {
+          worse = lastMorning.pain > priorSameSituation.pain;
+        }
       }
 
       if (worse) {
