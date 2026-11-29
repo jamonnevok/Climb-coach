@@ -8,7 +8,7 @@ import { rehab } from '../../config';
 import type { BodyLocation, InjuryEpisode, PainMoment } from '../../data/schema';
 import { addDays, diffDays } from '../../lib/dates';
 import { analyseInjuries } from '../../engine/injuryPatterns';
-import { locationKey, locationLabel, protocolFor } from '../../engine/pain';
+import { evaluateRecoveryProgression, locationKey, locationLabel, protocolFor } from '../../engine/pain';
 import { readinessSeries } from '../../engine/readiness';
 import { useStore } from '../store';
 import { PAIN_STYLE, fmtDate, fmtNum } from '../format';
@@ -22,6 +22,7 @@ function InjurySheet({ open, onClose, location, existing }: { open: boolean; onC
   const [cause, setCause] = useState(existing?.cause ?? '');
   const [diagnosis, setDiagnosis] = useState(existing?.diagnosis ?? '');
   const [notes, setNotes] = useState(existing?.notes ?? '');
+  const [recoveryAccepted, setRecoveryAccepted] = useState(existing?.recoveryAccepted ?? true);
   const loc = existing?.location ?? location;
   if (!loc) return null;
   return (
@@ -39,6 +40,25 @@ function InjurySheet({ open, onClose, location, existing }: { open: boolean; onC
         <Field label="Notes">
           <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </Field>
+
+        {!existing && (
+          <Field
+            label="Recovery plan"
+            hint="The injury is remembered either way. If enabled, Climb Coach starts a progressive recovery protocol."
+          >
+            <label className="flex items-center gap-3 min-h-[40px]">
+              <input
+                type="checkbox"
+                checked={recoveryAccepted}
+                onChange={(e) => setRecoveryAccepted(e.target.checked)}
+              />
+              <span className="text-sm">
+                Start a progressive recovery plan
+              </span>
+            </label>
+          </Field>
+        )}
+
         <Button
           className="w-full"
           onClick={() =>
@@ -52,8 +72,19 @@ function InjurySheet({ open, onClose, location, existing }: { open: boolean; onC
                 diagnosis: diagnosis || undefined,
                 notes: notes || undefined,
                 status: existing?.status ?? 'active',
-                protocolId: existing?.protocolId ?? protocolFor(loc) ?? undefined,
-                protocolStage: existing?.protocolStage ?? 1,
+                recoveryAccepted: existing?.recoveryAccepted ?? recoveryAccepted,
+                protocolId:
+                  existing?.protocolId ??
+                  (recoveryAccepted ? protocolFor(loc) ?? undefined : undefined),
+                protocolStage:
+                  existing?.protocolStage ??
+                  (recoveryAccepted ? 1 : undefined),
+                stageStartedAt:
+                  existing?.stageStartedAt ??
+                  (recoveryAccepted ? start : undefined),
+                lastReviewedAt: d.today,
+                previousWeaknessActive:
+                  existing?.previousWeaknessActive ?? true,
               });
               onClose();
             }, 'Injury saved')
@@ -67,13 +98,30 @@ function InjurySheet({ open, onClose, location, existing }: { open: boolean; onC
 }
 
 function RehabCard({ inj }: { inj: InjuryEpisode }) {
-  const { svc, run, d } = useStore();
+  const { svc, run, d, data } = useStore();
   const proto = inj.protocolId ? rehab.protocols[inj.protocolId] : undefined;
   const stage = inj.protocolStage ?? 1;
   const ev = d.painEvals.find((e) => e.key === locationKey(inj.location));
   const st = proto?.stages.find((s) => s.stage === stage);
   const daysIn = diffDays(inj.start, d.today);
-  const canAdvance = !ev || ev.light === 'green';
+
+  const recovery =
+    inj.recoveryAccepted !== false && st
+      ? evaluateRecoveryProgression(
+          inj,
+          data.pain,
+          d.today,
+          {
+            minDays: st.minDays,
+            maxRestPain: 2,
+            maxLoadedPain: 2,
+            requireStableNextMorning: true,
+            requiredToleratedLoads: stage === 1 ? 1 : 2,
+          },
+        )
+      : null;
+
+  const canAdvance = recovery?.eligible ?? false;
   return (
     <Card className="space-y-3">
       <div className="flex justify-between gap-2">
@@ -107,16 +155,52 @@ function RehabCard({ inj }: { inj: InjuryEpisode }) {
               </Button>
             )}
             {stage < proto.stages.length && (
-              <Button small disabled={!canAdvance} onClick={() => void run(() => svc.saveInjury({ ...inj, protocolStage: stage + 1 }), 'Next stage')}>
+              <Button
+                small
+                disabled={!canAdvance}
+                onClick={() =>
+                  void run(
+                    () =>
+                      svc.saveInjury({
+                        ...inj,
+                        protocolStage: stage + 1,
+                        stageStartedAt: d.today,
+                        lastReviewedAt: d.today,
+                      }),
+                    'Next recovery stage',
+                  )
+                }
+              >
                 Next stage ›
               </Button>
             )}
           </div>
-          {!canAdvance && <p className="text-xs text-warn">Advance only when pain is ≤ 2/10 during and not worse next morning.</p>}
+          {recovery && !canAdvance && (
+            <div className="text-xs text-warn space-y-1">
+              {recovery.reasons.map((reason) => (
+                <div key={reason}>• {reason}</div>
+              ))}
+              {recovery.missingData.map((item) => (
+                <div key={item}>• Missing: {item}</div>
+              ))}
+              {recovery.palpationPain !== null && (
+                <div className="text-muted">
+                  Gentle-pressure pain: {recovery.palpationPain}/10.
+                  Tracked separately and not a stand-alone progression gate.
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
       <div className="flex gap-2">
-        <Button small tone="ghost" onClick={() => confirmAction('Mark this injury as resolved today?') && void run(() => svc.saveInjury({ ...inj, end: d.today, status: 'resolved' }), 'Injury resolved')}>
+        <Button small tone="ghost" onClick={() => confirmAction('Mark this injury as resolved today?') && void run(() => svc.saveInjury({
+          ...inj,
+          end: d.today,
+          status: 'resolved',
+          previousWeaknessActive: true,
+          lastReviewedAt: d.today,
+        }), 'Injury resolved')}>
           Mark resolved
         </Button>
       </div>
