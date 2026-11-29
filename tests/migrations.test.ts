@@ -88,8 +88,7 @@ describe('runner', () => {
 
   it('chains future migrations in order (simulated v1 -> v2 -> v3)', () => {
     const chain: Migration[] = [
-      ...MIGRATIONS,
-      {
+            {
         from: 1,
         to: 2,
         description: 'rename attempts -> tries',
@@ -120,7 +119,7 @@ describe('runner', () => {
   });
 
   it('fails loudly on a gap in the chain', () => {
-    const broken: Migration[] = [...MIGRATIONS, { from: 2, to: 3, description: 'gap', up: (s) => s }];
+    const broken: Migration[] = [{ from: 2, to: 3, description: 'gap', up: (s) => s }];
     expect(() => migrateSnapshot({ app: 'climb-coach', schemaVersion: 1, stores: {} }, broken, 3)).toThrow(/No migration from schema v1/);
   });
 });

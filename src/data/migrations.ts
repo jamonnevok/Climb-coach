@@ -120,8 +120,55 @@ function normaliseV0toV1(s: RawSnapshot): RawSnapshot {
   };
 }
 
+/**
+ * v1 -> v2: add progressive recovery metadata without changing existing records'
+ * clinical meaning. All new fields are optional at the schema boundary so older
+ * callers and fixtures remain compatible.
+ */
+function migrateV1toV2(s: RawSnapshot): RawSnapshot {
+  const stores = { ...(s.stores ?? {}) };
+  stores.injuries = (stores.injuries ?? []).filter(isObj).map((row) => {
+    const r: Rec = { ...row };
+    const hasProtocol = typeof r.protocolId === 'string' && r.protocolId.length > 0;
+    const hasStage = typeof r.protocolStage === 'number';
+
+    return {
+      ...r,
+      recoveryAccepted:
+        typeof r.recoveryAccepted === 'boolean'
+          ? r.recoveryAccepted
+          : hasProtocol,
+      stageStartedAt:
+        typeof r.stageStartedAt === 'string'
+          ? r.stageStartedAt
+          : hasStage && typeof r.start === 'string'
+            ? r.start
+            : undefined,
+      lastReviewedAt:
+        typeof r.lastReviewedAt === 'string'
+          ? r.lastReviewedAt
+          : typeof r.start === 'string'
+            ? r.start
+            : undefined,
+      previousWeaknessActive:
+        typeof r.previousWeaknessActive === 'boolean'
+          ? r.previousWeaknessActive
+          : true,
+      status:
+        r.status === 'resolved'
+          ? 'resolved'
+          : r.status === 'monitoring'
+            ? 'monitoring'
+            : 'active',
+    };
+  });
+
+  return { ...s, stores, schemaVersion: 2 };
+}
+
 export const MIGRATIONS: Migration[] = [
   { from: 0, to: 1, description: 'Normalise pre-release/partial data to schema v1', up: normaliseV0toV1 },
+  { from: 1, to: 2, description: 'Add progressive injury recovery metadata', up: migrateV1toV2 },
 ];
 
 /**

@@ -12,7 +12,7 @@
  */
 import type { ISODate, ISODateTime } from '../lib/dates';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /* ------------------------------------------------------------------ */
 /* Base                                                                */
@@ -492,7 +492,14 @@ export type BodyLocation =
   | { region: 'wrist' | 'elbow' | 'shoulder'; side: Side; detail?: string }
   | { region: 'skin'; side: Side; finger?: FingerName; detail?: string };
 
-export type PainMoment = 'warmup' | 'during' | 'cooldown' | 'next_morning' | 'rest';
+export type PainMoment =
+  | 'warmup'
+  | 'during'
+  | 'cooldown'
+  | 'next_morning'
+  | 'rest'
+  | 'loaded'
+  | 'palpation';
 
 export type RedFlag =
   | 'audible_pop'
@@ -509,6 +516,11 @@ export interface PainEntry extends BaseRecord {
   pain: Pain10;
   redFlags: RedFlag[];
   aggravatingGrip?: Grip;
+  /** Optional context for a repeatable loaded-pain test. */
+  loadKg?: number;
+  edgeMm?: number;
+  grip?: Grip;
+  exerciseId?: string;
   sessionLogId?: string;
   injuryId?: string;
   notes?: string;
@@ -522,7 +534,15 @@ export interface InjuryEpisode extends BaseRecord {
   diagnosis?: string; // as given by a professional
   protocolId?: string; // return-to-climbing protocol (config)
   protocolStage?: number;
-  status: 'active' | 'resolved';
+  /** Whether the user opted into the progressive recovery protocol. */
+  recoveryAccepted?: boolean;
+  /** Start of the current recovery stage. */
+  stageStartedAt?: ISODate;
+  /** Most recent recovery review. */
+  lastReviewedAt?: ISODate;
+  /** Keep resolved injuries available to future planning as previous weaknesses. */
+  previousWeaknessActive?: boolean;
+  status: 'active' | 'monitoring' | 'resolved';
   notes?: string;
 }
 
