@@ -226,7 +226,7 @@ export class Services {
 
   private reconcileInjuryPlan(plan: Plan, data: AppData, d: Derived): PlanInjuryReconciliation {
     const constraint = effectiveInjuryConstraint(data.injuries, d.painEvals);
-    return reconcilePlanForInjuries(plan, constraint, d.today, d.lib, d.ctx);
+    return reconcilePlanForInjuries(plan, constraint, d.today, d.lib, d.ctx, d.ranking);
   }
 
   private injuryPlanReason(result: PlanInjuryReconciliation, data: AppData, d: Derived): string {
@@ -238,9 +238,9 @@ export class Services {
         for (const decision of adaptation.decisions) total[decision.action] += 1;
         return total;
       },
-      { keep: 0, modify: 0, remove: 0 },
+      { keep: 0, modify: 0, remove: 0, add: 0 },
     );
-    return `Active injury adaptation (${constraint.injuryIds.join(', ')}): ${counts.remove} removed, ${counts.modify} modified, ${counts.keep} retained across ${result.adaptations.length} session(s).`;
+    return `Active injury adaptation (${constraint.injuryIds.join(', ')}): ${counts.remove} removed, ${counts.modify} modified, ${counts.add} added, ${counts.keep} retained across ${result.adaptations.length} session(s).`;
   }
 
   private async persistPlan(plan: Plan, reason: string, actor: 'user' | 'proposal' | 'generator', proposalId?: string): Promise<Plan> {

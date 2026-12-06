@@ -346,6 +346,7 @@ export interface PlannedSession {
   items: PlannedItem[];
   /** Unadapted source prescription retained so active injury effects can be recomputed. */
   injuryBaseline?: { title: string; items: PlannedItem[] };
+  injuryAdapted?: boolean;
   status: PlannedStatus;
   movedFrom?: ISODate;
   logId?: string;

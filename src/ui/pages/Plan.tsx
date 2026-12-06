@@ -6,11 +6,12 @@
 import { useMemo, useState } from 'react';
 import { addDays, startOfWeek, type ISODate } from '../../lib/dates';
 import type { ExerciseDef, Plan, PlannedItem, PlannedSession, PlanWeek } from '../../data/schema';
+import { effectiveInjuryConstraint } from '../../engine/injuryConstraints';
 import { addItem, findSession, moveSession, removeItem, swapExercise, toggleDayFlag, updateItem } from '../../engine/planOps';
 import type { RuleViolation } from '../../engine/planRules';
 import { useStore } from '../store';
 import { navigate } from '../router';
-import { BLOCK_COLORS, BLOCK_LABELS, SESSION_KIND_LABELS, fmtDate, fmtDay, fmtLoad, fmtNum, fmtTimer, GRIP_LABELS } from '../format';
+import { BLOCK_COLORS, BLOCK_LABELS, RECOVERY_BADGE_CLASS, SESSION_KIND_LABELS, fmtDate, fmtDay, fmtLoad, fmtNum, fmtTimer, GRIP_LABELS } from '../format';
 import { Badge, Button, Card, Empty, EvidenceBadge, Field, NumberInput, ReferenceList, Section, Sheet, Stepper, confirmAction } from '../components/ui';
 import { LineChart } from '../components/charts';
 
@@ -329,7 +330,10 @@ function WeekBoard({ week, plan, onPlan, onOpen }: { week: PlanWeek; plan: Plan;
                   } ${movingSession ? '' : 'cursor-pointer active:bg-line/40'}`}
                 >
                   <div className="flex justify-between items-center gap-2">
-                    <span className="font-medium">{s.title}</span>
+                    <span className="flex items-center gap-2 font-medium">
+                      {s.title}
+                      {s.injuryAdapted && <Badge cls={RECOVERY_BADGE_CLASS}>Recovery</Badge>}
+                    </span>
                     <span className="flex items-center gap-2 shrink-0">
                       <span className="text-xs text-muted">{s.estDurationMin}′</span>
                       {s.status === 'planned' && !movingSession && (
@@ -400,6 +404,19 @@ export function PlanPage() {
   const proj = d.projection;
   const projSeries = proj ? proj.finger.series.slice(-21) : [];
   const versions = data.planVersions.filter((v) => v.planId === plan.id).sort((a, b) => b.version - a.version);
+  const injuryConstraint = effectiveInjuryConstraint(data.injuries, d.painEvals);
+  const recoveryLabels = injuryConstraint
+    ? data.injuries
+        .filter((injury) => !injury.deleted && injury.status === 'active' && injuryConstraint.injuryIds.includes(injury.id))
+        .map((injury) => {
+          const location = injury.location;
+          const side = location.side === 'left' ? 'L' : 'R';
+          const label = location.region === 'finger'
+            ? `${side} ${location.finger} ${location.structure}`
+            : `${side} ${location.region}`;
+          return `${label} · ${injury.protocolId ? `Stage ${injury.protocolStage ?? 1}` : 'Active'}`;
+        })
+    : [];
 
   return (
     <div className="space-y-6">
@@ -414,6 +431,16 @@ export function PlanPage() {
           History
         </Button>
       </header>
+
+      {injuryConstraint && recoveryLabels.length > 0 && (
+        <Card className="border border-teal-500/40 bg-teal-500/10 text-teal-200">
+          <div className="flex items-center gap-2 font-semibold">
+            <span className="inline-block h-2 w-2 rounded-full bg-teal-400" />
+            Recovery mode · {recoveryLabels.join(' ; ')}
+          </div>
+          <p className="mt-1 text-xs text-teal-100/80">The macro cycle remains unchanged; future sessions are adapted from their saved baseline.</p>
+        </Card>
+      )}
 
       <MacroView plan={plan} today={d.today} />
 

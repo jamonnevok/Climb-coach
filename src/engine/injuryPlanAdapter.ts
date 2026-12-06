@@ -11,11 +11,12 @@ import type {
   PlannedSession,
 } from '../data/schema';
 import type { Library } from './library';
-import type { LoadContext } from './load';
+import { estimatePlannedSession, type LoadContext } from './load';
 import { refreshSession } from './planOps';
 import type { CombinedInjuryConstraint } from './injuryConstraints';
+import type { WeaknessRanking } from './assessment';
 
-export type InjuryItemAction = 'keep' | 'modify' | 'remove';
+export type InjuryItemAction = 'keep' | 'modify' | 'remove' | 'add';
 
 export interface InjuryItemDecision {
   exerciseId: string;
@@ -28,7 +29,19 @@ export interface InjurySessionAdaptation {
   changed: boolean;
   decisions: InjuryItemDecision[];
   reasons: string[];
+  insertedRecoveryLoading: boolean;
 }
+
+export interface InjuryAdaptationOptions {
+  ranking?: WeaknessRanking;
+  allowRecoveryLoading?: boolean;
+  recoveryWorkIndex?: number;
+  allowAdditionalPulling?: boolean;
+  maxSessionFingerLoad?: number;
+}
+
+const RECOVERY_LOAD_NOTE =
+  'Conservative coaching parameter: use a test-based or user-set load that keeps pain at or below 2/10 during exercise and is not worse the next morning.';
 
 const intensityRank: Record<FingerIntensity, number> = {
   none: 0,
@@ -77,12 +90,99 @@ function copyItems(items: PlannedItem[]): PlannedItem[] {
   }));
 }
 
+function estimatedItemSeconds(item: PlannedItem): number {
+  const timer = item.timer;
+  if (timer.totalS !== undefined) return timer.totalS;
+  return (
+    timer.sets * timer.reps * timer.workS +
+    timer.sets * Math.max(0, timer.reps - 1) * timer.restS +
+    Math.max(0, timer.sets - 1) * timer.setRestS
+  );
+}
+
+function itemForExercise(
+  session: PlannedSession,
+  exercise: ExerciseDef,
+  recovery: boolean,
+): PlannedItem {
+  const loadRequired = exercise.loadMode !== 'none' && exercise.loadMode !== 'bodyweight';
+  return {
+    id: `injury-${session.id}-${exercise.id}`,
+    exerciseId: exercise.id,
+    role: recovery ? 'prehab' : 'accessory',
+    timer: { ...exercise.timer },
+    load: { mode: exercise.loadMode, value: null },
+    grip: exercise.defaultGrip,
+    edgeMm: exercise.edgeMm,
+    ...(loadRequired
+      ? {
+          notes: recovery
+            ? RECOVERY_LOAD_NOTE
+            : 'Set a conservative user-selected load and keep the movement controlled.',
+        }
+      : {}),
+  };
+}
+
+function titleFromContents(items: PlannedItem[], lib: Library): string {
+  const categories = new Set(
+    items
+      .filter((item) => item.role !== 'warmup' && item.role !== 'cooldown')
+      .map((item) => lib.get(item.exerciseId)?.category)
+      .filter((category): category is NonNullable<typeof category> => !!category),
+  );
+  if (categories.has('pull') && categories.has('core')) return 'Pulling strength + core';
+  if (categories.has('pull')) return 'Pulling strength';
+  if (categories.has('prehab')) return 'Recovery + mobility';
+  if (categories.has('core')) return 'Core + body tension';
+  if (categories.has('antagonist')) return 'Antagonist + mobility';
+
+  const category = [...categories][0];
+  if (!category) return 'Recovery session';
+  return `${category[0].toUpperCase()}${category.slice(1)} training`;
+}
+
+function safeToAdd(
+  item: PlannedItem,
+  constraint: CombinedInjuryConstraint,
+  lib: Library,
+): boolean {
+  const exercise = lib.get(item.exerciseId);
+  if (!exercise) return false;
+  const prescribedRecovery = constraint.recoveryExerciseIds.includes(exercise.id);
+  if (constraint.severity === 'stop' && exercise.fingerIntensity !== 'none') return false;
+  if (!constraint.allowClimbing && isClimbingExercise(exercise)) return false;
+  if (!constraint.allowFingerTraining && isFingerTraining(exercise) && !prescribedRecovery) return false;
+  if (exceeds(exercise.fingerIntensity, constraint.maxFingerIntensity)) return false;
+  const grip = itemGrip(item, exercise);
+  if (grip && constraint.blockedGrips.includes(grip)) return false;
+  if (
+    grip &&
+    constraint.allowedGrips !== 'all' &&
+    exercise.fingerIntensity !== 'none' &&
+    !constraint.allowedGrips.includes(grip)
+  ) return false;
+  return true;
+}
+
+function opportunityExerciseIds(ranking?: WeaknessRanking): string[] {
+  const order = ranking?.ranked.map((score) => score.domain) ?? [];
+  const pullIndex = order.indexOf('pull_strength');
+  const coreIndex = order.indexOf('core');
+  const pullFirst = pullIndex < 0 || coreIndex < 0 || pullIndex < coreIndex;
+  const strength = pullFirst
+    ? ['weighted_pullup', 'lockoff_holds', 'front_lever_prog']
+    : ['front_lever_prog', 'weighted_pullup', 'lockoff_holds'];
+  return [...strength, 'antagonist_push', 'extensor_band', 'tendon_glides'];
+}
+
 function decisionFor(
   item: PlannedItem,
   ex: ExerciseDef,
   c: CombinedInjuryConstraint,
 ): InjuryItemDecision {
   const grip = itemGrip(item, ex);
+  const prescribedRecovery = c.recoveryExerciseIds.includes(ex.id);
 
   if (
     c.severity === 'stop' &&
@@ -103,10 +203,7 @@ function decisionFor(
     };
   }
 
-  if (
-    !c.allowFingerTraining &&
-    isFingerTraining(ex)
-  ) {
+  if (!c.allowFingerTraining && isFingerTraining(ex) && !prescribedRecovery) {
     return {
       exerciseId: item.exerciseId,
       action: 'remove',
@@ -154,6 +251,7 @@ function decisionFor(
     c.loadFactor < 1 &&
     c.loadFactor > 0 &&
     ex.fingerIntensity !== 'none' &&
+    !prescribedRecovery &&
     item.load.value !== null &&
     [
       'added_kg',
@@ -219,18 +317,13 @@ function modifyItem(
   };
 }
 
-/**
- * Adapt one future planned session.
- *
- * Recovery exercises are NOT inserted here yet. D4 will own that explicitly.
- * D2 proves that unsafe normal work is removed/modified while compatible work
- * survives and FLU is recalculated by the existing load engine.
- */
+/** Adapt one future planned session from its retained baseline. */
 export function adaptSessionForInjuries(
   session: PlannedSession,
   constraint: CombinedInjuryConstraint | null,
   lib: Library,
   ctx: LoadContext,
+  options: InjuryAdaptationOptions = {},
 ): InjurySessionAdaptation {
   if (session.status !== 'planned') {
     return {
@@ -238,6 +331,7 @@ export function adaptSessionForInjuries(
       changed: false,
       decisions: [],
       reasons: [],
+      insertedRecoveryLoading: false,
     };
   }
 
@@ -248,9 +342,11 @@ export function adaptSessionForInjuries(
         changed: false,
         decisions: [],
         reasons: [],
+        insertedRecoveryLoading: false,
       };
     }
-    const { injuryBaseline, ...rest } = session;
+    const { injuryBaseline, injuryAdapted: _injuryAdapted, ...rest } = session;
+    void _injuryAdapted;
     const restored = refreshSession(
       {
         ...rest,
@@ -265,6 +361,7 @@ export function adaptSessionForInjuries(
       changed: true,
       decisions: [],
       reasons: [],
+      insertedRecoveryLoading: false,
     };
   }
 
@@ -279,6 +376,7 @@ export function adaptSessionForInjuries(
   };
   const decisions: InjuryItemDecision[] = [];
   const items: PlannedItem[] = [];
+  let removed = false;
 
   for (const item of source.items) {
     const ex = lib.get(item.exerciseId);
@@ -302,7 +400,10 @@ export function adaptSessionForInjuries(
 
     decisions.push(d);
 
-    if (d.action === 'remove') continue;
+    if (d.action === 'remove') {
+      removed = true;
+      continue;
+    }
 
     items.push(
       d.action === 'modify'
@@ -311,14 +412,84 @@ export function adaptSessionForInjuries(
     );
   }
 
-  const changed = decisions.some(
-    (d) => d.action !== 'keep',
+  const present = new Set(items.map((item) => item.exerciseId));
+  let remainingSeconds = Math.max(
+    0,
+    source.estDurationMin * 60 - items.reduce((sum, item) => sum + estimatedItemSeconds(item), 0),
   );
+  let insertedRecoveryLoading = false;
+  const addIfSafeAndFits = (
+    exerciseId: string,
+    recovery: boolean,
+  ): boolean => {
+    if (present.has(exerciseId)) return false;
+    const exercise = lib.get(exerciseId);
+    if (!exercise) return false;
+    const item = itemForExercise(source, exercise, recovery);
+    if (!safeToAdd(item, constraint, lib)) return false;
+    const seconds = estimatedItemSeconds(item);
+    if (seconds > remainingSeconds) return false;
+    const fingerLoad = estimatePlannedSession(
+      { ...source, items: [...items, item] },
+      ctx,
+    ).fingerLoad;
+    if (fingerLoad > (options.maxSessionFingerLoad ?? Number.POSITIVE_INFINITY)) return false;
+    items.push(item);
+    present.add(exerciseId);
+    remainingSeconds -= seconds;
+    decisions.push({
+      exerciseId,
+      action: 'add',
+      reason: recovery
+        ? 'Inserted as stage-specific recovery work.'
+        : 'Added compatible work to use available session time.',
+    });
+    if (recovery && exercise.fingerIntensity !== 'none') {
+      insertedRecoveryLoading = true;
+    }
+    return true;
+  };
+
+  if (constraint.severity !== 'stop') {
+    const prescribed = constraint.recoveryExerciseIds
+      .map((id) => lib.get(id))
+      .filter((exercise): exercise is ExerciseDef => !!exercise);
+    for (const exercise of prescribed.filter((candidate) => candidate.fingerIntensity === 'none')) {
+      addIfSafeAndFits(exercise.id, true);
+    }
+
+    const loading = prescribed.filter((candidate) => candidate.fingerIntensity !== 'none');
+    const loadingIndex = (options.recoveryWorkIndex ?? 0) % Math.max(loading.length, 1);
+    const loadingExercise = loading[loadingIndex];
+    if (loadingExercise && options.allowRecoveryLoading !== false) {
+      addIfSafeAndFits(loadingExercise.id, true);
+    }
+  }
+
+  if (removed) {
+    let hasPulling = items.some((item) => lib.get(item.exerciseId)?.category === 'pull');
+    let opportunityCount = 0;
+    for (const exerciseId of opportunityExerciseIds(options.ranking)) {
+      if (opportunityCount >= 2 || remainingSeconds <= 0) break;
+      if (
+        lib.get(exerciseId)?.category === 'pull' &&
+        (hasPulling || options.allowAdditionalPulling === false)
+      ) continue;
+      if (addIfSafeAndFits(exerciseId, false)) {
+        opportunityCount += 1;
+        if (lib.get(exerciseId)?.category === 'pull') hasPulling = true;
+      }
+    }
+  }
+
+  const changed = decisions.some((decision) => decision.action !== 'keep');
 
   if (!changed) {
+    const { injuryAdapted: _injuryAdapted, ...unmarked } = source;
+    void _injuryAdapted;
     return {
       session: {
-        ...source,
+        ...unmarked,
         injuryBaseline: {
           title: baseline.title,
           items: copyItems(baseline.items),
@@ -327,18 +498,16 @@ export function adaptSessionForInjuries(
       changed: false,
       decisions,
       reasons: constraint.reasons,
+      insertedRecoveryLoading: false,
     };
   }
 
   const refreshed = refreshSession(
     {
       ...source,
-      title: source.title.includes(
-        '(injury adapted)',
-      )
-        ? source.title
-        : `${source.title} (injury adapted)`,
+      title: titleFromContents(items, lib),
       items,
+      injuryAdapted: true,
       injuryBaseline: {
         title: baseline.title,
         items: copyItems(baseline.items),
@@ -353,5 +522,6 @@ export function adaptSessionForInjuries(
     changed: true,
     decisions,
     reasons: constraint.reasons,
+    insertedRecoveryLoading,
   };
 }

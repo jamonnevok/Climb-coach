@@ -293,7 +293,9 @@ describe('injury plan adapter', () => {
     expect(second.items[0].load.value).toBe(first.items[0].load.value);
     expect(second.items[0].notes).toBe(first.items[0].notes);
     expect(second.title).toBe(first.title);
-    expect(second.title.match(/\(injury adapted\)/g)).toHaveLength(1);
+    expect(second.title).not.toContain('(injury adapted)');
+    expect(second.injuryAdapted).toBe(true);
+    expect(second.items).toEqual(first.items);
   });
 
   it('two injuries use the combined most restrictive constraint', () => {

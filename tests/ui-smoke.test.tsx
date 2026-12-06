@@ -44,6 +44,8 @@ describe('UI smoke', () => {
     await svc.boot();
     let init = await svc.derived();
     for (const [, el] of pages()) expect(renderToString(<StoreProvider svc={svc} initial={init}>{el}</StoreProvider>).length > 0).toBe(true);
+    expect(renderToString(<StoreProvider svc={svc} initial={init}><PlanPage /></StoreProvider>)).not.toContain('Recovery mode');
+    expect(renderToString(<StoreProvider svc={svc} initial={init}><TodayPage /></StoreProvider>)).not.toContain('Recovery mode');
 
     await svc.updateSettings({ coldStart: buildColdStartSeed(SUGGESTED_COLD_START, '2026-11-01'), onboardingDone: true });
     for (const b of BENCHMARKS) await svc.saveBenchmark({ ...b, id: undefined, createdAt: undefined, updatedAt: undefined });
@@ -54,13 +56,84 @@ describe('UI smoke', () => {
     await svc.saveInjury({ start: '2026-10-01', end: null, location: { region: 'finger', side: 'right', finger: 'ring', structure: 'A2' }, cause: 'crimp', status: 'active', protocolId: 'pulley_strain', protocolStage: 2 });
     await svc.refreshProposals();
     init = await svc.derived();
+    const recoveryPlan = renderToString(<StoreProvider svc={svc} initial={init}><PlanPage /></StoreProvider>);
+    expect(recoveryPlan).toContain('Recovery mode');
+    expect(recoveryPlan).toContain('R ring A2 · Stage 2');
+    expect(recoveryPlan).toContain('bg-teal-500/15 text-teal-300');
+    const todayHtml = renderToString(<StoreProvider svc={svc} initial={init}><TodayPage /></StoreProvider>);
+    expect(todayHtml).toContain('Recovery mode');
+    expect(todayHtml).toContain('R ring A2 · Stage 2 · Low-load isometrics');
+    expect(todayHtml).toContain('Underlying block: Strength');
+    expect(todayHtml).toContain('Training is adapted while this injury recovers.');
+    expect(todayHtml).toContain('Next recovery action:');
+    expect(todayHtml).toContain('Linked to active injury');
+    expect(todayHtml).toContain('R ring A2');
+    expect(todayHtml).toContain('bg-teal-500/15 text-teal-300');
+    const restDayData = { ...init, d: { ...init.d, todaySessions: [] } };
+    const restDayHtml = renderToString(<StoreProvider svc={svc} initial={restDayData}><TodayPage /></StoreProvider>);
+    expect(restDayHtml).toContain('Rest day.');
+    expect(restDayHtml).toContain('Recovery mode');
+    expect(restDayHtml).toContain('Next recovery action:');
     expect(init.d.pending.some((p) => p.title.startsWith('Drop "Finger prehab'))).toBe(false); // pre-start days skipped, not missed
     const tue = allSessions(init.d.plan!).find((s) => s.date === '2026-11-24' && s.kind !== 'prehab')!;
+    const recoverySession = allSessions(init.d.plan!).find((session) =>
+      session.items.some((item) => item.exerciseId === 'pulley_rehab_nohang_iso'),
+    )!;
+    const recoveryRunnerPlan = {
+      ...init.d.plan!,
+      weeks: init.d.plan!.weeks.map((week) => ({
+        ...week,
+        sessions: week.sessions.map((session) =>
+          session.id === recoverySession.id
+            ? { ...session, items: session.items.filter((item) => item.exerciseId === 'pulley_rehab_nohang_iso') }
+            : session,
+        ),
+      })),
+    };
+    const recoveryRunnerData = { ...init, d: { ...init.d, plan: recoveryRunnerPlan } };
     const all = pages([
       ['runner', <SessionPage parts={['session', tue.id]} />],
+      ['recovery-runner', <SessionPage parts={['session', recoverySession.id]} />],
       ['test', <SessionPage parts={['session', 'test', 'test_peak_force']} />],
     ]);
     for (const [, el] of all) expect(renderToString(<StoreProvider svc={svc} initial={init}>{el}</StoreProvider>).length > 0).toBe(true);
+    expect(renderToString(
+      <StoreProvider svc={svc} initial={recoveryRunnerData}>
+        <SessionPage parts={['session', recoverySession.id]} />
+      </StoreProvider>,
+    )).toContain('Pulley recovery isometrics');
     expect(renderToString(<StoreProvider svc={svc} initial={init}><TodayPage /></StoreProvider>).includes('Proposals')).toBe(true);
+
+    await svc.savePain({
+      date: '2026-11-24',
+      at: '2026-11-24T08:30:00Z',
+      location: { region: 'finger', side: 'right', finger: 'ring', structure: 'A2' },
+      moment: 'during',
+      situation: 'loaded',
+      pain: 6,
+      redFlags: [],
+    });
+    const stopped = await svc.derived();
+    const stoppedHtml = renderToString(<StoreProvider svc={svc} initial={stopped}><TodayPage /></StoreProvider>);
+    expect(stoppedHtml).toContain('Recovery loading paused today');
+    expect(stoppedHtml).toContain('Pain up to 6/10.');
+    expect(stoppedHtml).toContain('Current pain state requires stopping finger loading.');
+    expect(stoppedHtml).toContain('Linked to active injury');
+    expect(stoppedHtml).toContain('R ring A2');
+
+    await svc.saveInjury({
+      start: '2026-11-10',
+      end: null,
+      location: { region: 'shoulder', side: 'left' },
+      cause: 'overuse',
+      status: 'active',
+      protocolId: 'shoulder',
+      protocolStage: 1,
+    });
+    const multiple = await svc.derived();
+    const multipleHtml = renderToString(<StoreProvider svc={svc} initial={multiple}><TodayPage /></StoreProvider>);
+    expect(multipleHtml).toContain('R ring A2 · Stage 2 · Low-load isometrics');
+    expect(multipleHtml).toContain('L shoulder · Stage 1 · Settle');
+    expect(multipleHtml).toContain('Recovery loading paused today');
   });
 });

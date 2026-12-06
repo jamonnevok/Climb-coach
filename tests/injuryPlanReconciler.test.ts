@@ -7,6 +7,7 @@ import { estimatePlannedSession } from '../src/engine/load';
 import { addItem, allSessions, removeItem, swapExercise, updateItem } from '../src/engine/planOps';
 import { generatePlan } from '../src/engine/planGenerator';
 import { genInput, TODAY } from './fixtures';
+import { addDays } from '../src/lib/dates';
 
 const input = genInput();
 const lib = buildLibrary();
@@ -39,6 +40,15 @@ function item(exerciseId: string, id: string, value: number): PlannedItem {
     grip: ex.defaultGrip,
     edgeMm: ex.edgeMm,
   };
+}
+
+function itemDurationSeconds(item: PlannedItem): number {
+  const timer = item.timer;
+  return timer.totalS ?? (
+    timer.sets * timer.reps * timer.workS +
+    timer.sets * Math.max(0, timer.reps - 1) * timer.restS +
+    Math.max(0, timer.sets - 1) * timer.setRestS
+  );
 }
 
 function addTestSessions(plan: Plan) {
@@ -92,7 +102,8 @@ describe('injury plan reconciler', () => {
     const reintroduced = reconcilePlanForInjuries(protectedPlan.plan, stageFour, TODAY, lib, ctx);
     const repeated = reconcilePlanForInjuries(reintroduced.plan, stageFour, TODAY, lib, ctx);
     const restored = allSessions(reintroduced.plan).find((s) => s.id === future.id)!;
-    expect(restored.title).toBe('User-edited session (injury adapted)');
+    expect(restored.title).not.toContain('(injury adapted)');
+    expect(restored.injuryAdapted).toBe(true);
     expect(restored.items.find((i) => i.id === 'source-iso')?.load.value).toBe(21);
     const stageFourNote = reintroduced.plan.weeks.find((week) => week.sessions.some((s) => s.id === future.id))!.notes!.find((note) => note.startsWith('Injury adaptation:'))!;
     expect(stageFourNote).toContain('modified:');
@@ -111,6 +122,147 @@ describe('injury plan reconciler', () => {
     expect(restored.injuryBaseline).toBeUndefined();
     expect(restored.title).toBe('User-edited session');
     expect(restored.items).toEqual(future.items);
+  });
+
+  it('inserts Stage 1 mobility and reallocates removed training time safely', () => {
+    const plan = generatePlan(input);
+    const target = allSessions(plan).find((s) => s.status === 'planned' && s.date >= TODAY && s.kind !== 'prehab')!;
+    const baseline: PlannedSession = {
+      ...target,
+      title: 'Any baseline template',
+      estDurationMin: 60,
+      items: [
+        item('max_hang_20_hc', 'baseline-hang', 20),
+        item('limit_bouldering', 'baseline-climb', 0),
+        item('weighted_pullup', 'baseline-pull', 10),
+        item('front_lever_prog', 'baseline-core', 0),
+      ],
+    };
+    const sourcePlan: Plan = {
+      ...plan,
+      weeks: plan.weeks.map((week) => ({
+        ...week,
+        sessions: week.sessions.map((session) => session.id === target.id ? baseline : session),
+      })),
+    };
+    const stageOne = combineInjuryConstraints([constraintForInjury(pulley(1))!])!;
+    const adaptedPlan = reconcilePlanForInjuries(sourcePlan, stageOne, TODAY, lib, ctx).plan;
+    const adapted = allSessions(adaptedPlan).find((session) => session.id === target.id)!;
+    const ids = adapted.items.map((planned) => planned.exerciseId);
+    const added = ids.filter((id) => !baseline.items.some((planned) => planned.exerciseId === id));
+
+    expect(ids).not.toContain('max_hang_20_hc');
+    expect(ids).not.toContain('limit_bouldering');
+    expect(ids).toContain('tendon_glides');
+    expect(ids).not.toContain('pulley_rehab_nohang_iso');
+    expect(added.some((id) => id !== 'tendon_glides')).toBe(true);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(adapted.estDurationMin).toBeLessThanOrEqual(baseline.estDurationMin);
+    expect(adapted.items.reduce((sum, planned) => sum + itemDurationSeconds(planned), 0))
+      .toBeLessThanOrEqual(baseline.estDurationMin * 60);
+    expect(adapted.estFingerLoad).toBeLessThan(estimatePlannedSession(baseline, ctx).fingerLoad * 0.5);
+    expect(adapted.title).toBe('Pulling strength + core');
+    expect(adapted.title).not.toContain('(injury adapted)');
+    expect(adapted.injuryAdapted).toBe(true);
+    expect(allSessions(adaptedPlan).some((session) =>
+      session.items.some((planned) => planned.exerciseId === 'tendon_glides') &&
+      session.title === 'Recovery + mobility',
+    )).toBe(true);
+
+    for (const planned of adapted.items) {
+      const exercise = lib.get(planned.exerciseId)!;
+      expect(stageOne.blockedGrips).not.toContain(planned.grip ?? exercise.defaultGrip);
+      expect(['none', 'low', 'moderate', 'high', 'max'].indexOf(exercise.fingerIntensity))
+        .toBeLessThanOrEqual(['none', 'low', 'moderate', 'high', 'max'].indexOf(stageOne.maxFingerIntensity));
+    }
+
+    const stageTwo = combineInjuryConstraints([constraintForInjury(pulley(2))!])!;
+    const stageTwoPlan = reconcilePlanForInjuries(adaptedPlan, stageTwo, TODAY, lib, ctx).plan;
+    const stageTwoSessions = allSessions(stageTwoPlan);
+    expect(stageTwoSessions.some((session) => session.items.some((planned) => planned.exerciseId === 'pulley_rehab_nohang_iso'))).toBe(true);
+    expect(stageTwoSessions.some((session) => session.items.some((planned) => planned.exerciseId === 'pulley_rehab_easy_climbing'))).toBe(false);
+    for (const stageTwoSession of stageTwoSessions) {
+      expect(new Set(stageTwoSession.items.map((planned) => planned.exerciseId)).size)
+        .toBe(stageTwoSession.items.length);
+    }
+    expect(reconcilePlanForInjuries(stageTwoPlan, stageTwo, TODAY, lib, ctx).plan).toEqual(stageTwoPlan);
+    const loadingDates = stageTwoSessions
+      .filter((session) => session.items.some((planned) => planned.exerciseId === 'pulley_rehab_nohang_iso'))
+      .map((session) => session.date)
+      .sort();
+    for (let index = 1; index < loadingDates.length; index += 1) {
+      expect(loadingDates[index] >= addDays(loadingDates[index - 1], 2)).toBe(true);
+    }
+
+    const stageThree = combineInjuryConstraints([constraintForInjury(pulley(3))!])!;
+    const stageThreePlan = reconcilePlanForInjuries(sourcePlan, stageThree, TODAY, lib, ctx).plan;
+    expect(allSessions(stageThreePlan).some((session) =>
+      session.items.some((planned) => planned.exerciseId === 'pulley_rehab_easy_climbing'),
+    )).toBe(true);
+
+    const stop = {
+      ...stageTwo,
+      severity: 'stop' as const,
+      recoveryExerciseIds: [],
+      maxFingerIntensity: 'none' as const,
+      allowedGrips: [],
+      loadFactor: 0,
+    };
+    const stopped = reconcilePlanForInjuries(sourcePlan, stop, TODAY, lib, ctx).plan;
+    const stoppedSession = allSessions(stopped).find((session) => session.id === target.id)!;
+    expect(stoppedSession.items.map((planned) => planned.exerciseId)).not.toContain('pulley_rehab_nohang_iso');
+
+    const cappedPlan: Plan = {
+      ...sourcePlan,
+      weeks: sourcePlan.weeks.map((week) => ({
+        ...week,
+        caps: { ...(week.caps ?? { restricted: 0, estFinger: 0, estRestricted: 0 }), finger: 0 },
+      })),
+    };
+    const capped = reconcilePlanForInjuries(cappedPlan, stageTwo, TODAY, lib, ctx).plan;
+    expect(allSessions(capped).some((session) =>
+      session.items.some((planned) => planned.exerciseId === 'pulley_rehab_nohang_iso'),
+    )).toBe(false);
+
+    const restoredPlan = reconcilePlanForInjuries(adaptedPlan, null, TODAY, lib, ctx).plan;
+    const restored = allSessions(restoredPlan).find((session) => session.id === target.id)!;
+    expect(restored.title).toBe(baseline.title);
+    expect(restored.items).toEqual(baseline.items);
+    expect(restored.injuryAdapted).toBeUndefined();
+  });
+
+  it('does not reallocate pulling on consecutive days', () => {
+    const plan = generatePlan(input);
+    const sourceSessions = allSessions(plan)
+      .filter((session) => session.status === 'planned' && session.date >= TODAY && session.kind !== 'prehab')
+      .slice(0, 2);
+    expect(sourceSessions).toHaveLength(2);
+    const dates = [addDays(TODAY, 1), addDays(TODAY, 2)];
+    const ids = new Set(sourceSessions.map((session) => session.id));
+    const sourcePlan: Plan = {
+      ...plan,
+      weeks: plan.weeks.map((week) => ({
+        ...week,
+        sessions: week.sessions
+          .filter((session) => ids.has(session.id))
+          .map((session, index) => ({
+            ...session,
+            date: dates[index],
+            items: [
+              item('max_hang_20_hc', `hang-${index}`, 20),
+              item('limit_bouldering', `climb-${index}`, 0),
+            ],
+          })),
+      })),
+    };
+    const stageOne = combineInjuryConstraints([constraintForInjury(pulley(1))!])!;
+    const reconciled = reconcilePlanForInjuries(sourcePlan, stageOne, TODAY, lib, ctx).plan;
+    const sessions = allSessions(reconciled);
+    const pullingSessions = sessions.filter((session) =>
+      session.items.some((planned) => lib.get(planned.exerciseId)?.category === 'pull'),
+    );
+    expect(pullingSessions).toHaveLength(1);
+    expect(sessions.map((session) => session.date).sort()).toEqual(dates);
   });
 
   it('does not alter past or non-planned sessions and recomputes week estimates', () => {

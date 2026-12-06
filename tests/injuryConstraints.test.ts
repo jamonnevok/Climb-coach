@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { InjuryEpisode } from '../src/data/schema';
+import { exerciseLibrary, references } from '../src/config';
+import { buildLibrary } from '../src/engine/library';
 import type { PainEvaluation } from '../src/engine/pain';
 import {
   combineInjuryConstraints,
@@ -33,6 +35,40 @@ function injury(
 }
 
 describe('pulley injury constraints', () => {
+  it('references recovery exercises present in the validated exercise library', () => {
+    const ids = [1, 2, 3, 4].flatMap(
+      (stage) => constraintForInjury(injury(stage))!.recoveryExerciseIds,
+    );
+    const library = buildLibrary();
+
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids) {
+      const exercise = library.get(id);
+      expect(exercise, `${id} exists`).toBeDefined();
+      expect(exercise).toMatchObject({
+        id,
+        category: expect.any(String),
+        fingerIntensity: expect.any(String),
+        timer: {
+          kind: expect.any(String),
+          sets: expect.any(Number),
+          reps: expect.any(Number),
+          workS: expect.any(Number),
+          restS: expect.any(Number),
+          setRestS: expect.any(Number),
+        },
+        loadMode: expect.any(String),
+        rationale: expect.any(String),
+        references: expect.any(Array),
+      });
+    }
+
+    const badReferences = exerciseLibrary
+      .filter((exercise) => ids.includes(exercise.id))
+      .flatMap((exercise) => exercise.references.filter((reference) => !references[reference]));
+    expect(badReferences).toEqual([]);
+  });
+
   it('Stage 1 blocks climbing and normal finger loading', () => {
     const c = constraintForInjury(injury(1))!;
 
@@ -40,9 +76,7 @@ describe('pulley injury constraints', () => {
     expect(c.allowFingerTraining).toBe(false);
     expect(c.maxFingerIntensity).toBe('none');
     expect(c.loadFactor).toBe(0);
-    expect(c.recoveryExerciseIds).toContain(
-      'pulley_rehab_mobility',
-    );
+    expect(c.recoveryExerciseIds).toContain('tendon_glides');
   });
 
   it('Stage 2 allows only controlled recovery loading', () => {

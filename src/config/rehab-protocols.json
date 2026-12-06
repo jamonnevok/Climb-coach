@@ -8,10 +8,10 @@
       "evidence": "coaching_practice",
       "stages": [
         { "stage": 1, "minDays": 7, "title": "Protect & move", "content": ["Daily tendon glides and pain-free range of motion", "No climbing or hangboarding with the injured finger", "Rest of training: legs, core, antagonists"] },
-        { "stage": 2, "minDays": 7, "title": "Low-load isometrics", "content": ["No-hang / loading pin, open hand, 20-30 % of healthy-hand peak, 6 x 30 s", "Progress 5 % per session if pain <= 2/10", "Tape (H-tape) as advised by your physio"] },
-        { "stage": 3, "minDays": 14, "title": "Easy climbing, open hand", "content": ["Jugs and big open-hand holds only, vertical terrain", "Isometrics progress to 50-60 %", "No crimping, no pockets on the injured finger"] },
-        { "stage": 4, "minDays": 14, "title": "Progressive grips", "content": ["Half crimp reintroduced on large edges", "Board/steep climbing at moderate grades", "Hangboard back to ~70 % of pre-injury loads"] },
-        { "stage": 5, "minDays": 14, "title": "Return to full training", "content": ["Max hangs from ~85 % of pre-injury loads", "Full crimp and 2-finger pockets last, low volume"] }
+        { "stage": 2, "minDays": 7, "title": "Low-load isometrics", "content": ["No-hang / loading pin, open hand, conservative test-based or user-set load, 6 x 30 s", "Keep pain at or below 2/10 during exercise and not worse the next morning; progress only when symptoms remain settled", "Tape (H-tape) as advised by your physio"] },
+        { "stage": 3, "minDays": 14, "title": "Easy climbing, open hand", "content": ["Jugs and big open-hand holds only, vertical terrain", "Continue conservative isometrics and progress only when symptoms remain settled", "No crimping, no pockets on the injured finger"] },
+        { "stage": 4, "minDays": 14, "title": "Progressive grips", "content": ["Reintroduce half crimp on large edges using conservative test-based or user-set loading", "Board/steep climbing at moderate grades only when symptoms remain settled", "Keep pain at or below 2/10 during exercise and not worse the next morning"] },
+        { "stage": 5, "minDays": 14, "title": "Return to full training", "content": ["Reintroduce harder finger loading gradually from current test-based capacity", "Full crimp and 2-finger pockets last, low volume; use the pain-monitoring rule"] }
       ]
     },
     "elbow_tendinopathy": {

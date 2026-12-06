@@ -107,7 +107,7 @@ function pulleyStageConstraint(
         allowedGrips: [],
         blockedGrips: [...RESTRICTED_GRIPS],
         loadFactor: 0,
-        recoveryExerciseIds: ['pulley_rehab_mobility'],
+        recoveryExerciseIds: ['tendon_glides'],
         reason:
           'Pulley recovery Stage 1: protect the injured finger while maintaining compatible non-finger training.',
       };

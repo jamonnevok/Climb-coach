@@ -2,11 +2,14 @@
 import { useState } from 'react';
 import { projectSession } from '../../app/derive';
 import { reviewWeekFor } from '../../app/proposals';
-import type { PlannedSession } from '../../data/schema';
+import type { InjuryEpisode, PlannedSession } from '../../data/schema';
 import { addDays } from '../../lib/dates';
+import { rehab } from '../../config';
+import { effectiveInjuryConstraint, constraintForInjury } from '../../engine/injuryConstraints';
+import { locationKey, locationLabel } from '../../engine/pain';
 import { navigate } from '../router';
 import { useStore } from '../store';
-import { BLOCK_LABELS, PAIN_STYLE, SESSION_KIND_LABELS, fmtDate, fmtNum, itemSummary } from '../format';
+import { BLOCK_LABELS, PAIN_STYLE, RECOVERY_BADGE_CLASS, SESSION_KIND_LABELS, fmtDate, fmtNum, itemSummary } from '../format';
 import { Badge, Button, Card, Empty, Section, Stat } from '../components/ui';
 import { AcwrInfo, ProposalCard, ReadinessBadge, ZoneChip } from '../components/widgets';
 import { CheckinSheet, QuickLogSheet } from '../components/forms';
@@ -26,7 +29,10 @@ function SessionCard({ s }: { s: PlannedSession }) {
           </div>
           <h3 className="text-lg font-semibold">{s.title}</h3>
         </div>
-        {s.status === 'done' ? <Badge cls="bg-ok/15 text-ok">Done</Badge> : <Badge>Finger: {s.fingerIntensity}</Badge>}
+        <div className="flex items-center gap-1">
+          {s.injuryAdapted && <Badge cls={RECOVERY_BADGE_CLASS}>Recovery</Badge>}
+          {s.status === 'done' ? <Badge cls="bg-ok/15 text-ok">Done</Badge> : <Badge>Finger: {s.fingerIntensity}</Badge>}
+        </div>
       </div>
       <ul className="space-y-1 text-sm">
         {main.map((i) => {
@@ -54,6 +60,14 @@ function SessionCard({ s }: { s: PlannedSession }) {
   );
 }
 
+function stageDescription(injury: InjuryEpisode): string {
+  const stage = Math.max(1, injury.protocolStage ?? 1);
+  const title = injury.protocolId
+    ? rehab.protocols[injury.protocolId]?.stages.find((candidate) => candidate.stage === stage)?.title
+    : undefined;
+  return title ? `Stage ${stage} · ${title}` : `Stage ${stage}`;
+}
+
 export function TodayPage() {
   const { d, data } = useStore();
   const [checkin, setCheckin] = useState(false);
@@ -64,6 +78,38 @@ export function TodayPage() {
   const block = d.plan?.macro[d.plan.currentBlockIndex];
   const week = d.plan?.weeks.find((w) => w.startDate <= d.today && d.today <= addDays(w.startDate, 6));
   const painAlerts = d.painEvals.filter((e) => e.light !== 'green');
+  const activeInjuries = data.injuries.filter((injury) =>
+    !injury.deleted && injury.status === 'active',
+  );
+  const injuryConstraint = effectiveInjuryConstraint(activeInjuries, d.painEvals);
+  const injuryStates = activeInjuries.map((injury) => {
+    const pain = d.painEvals.find((evaluation) => evaluation.key === locationKey(injury.location));
+    return {
+      injury,
+      pain,
+      constraint: constraintForInjury(injury, pain),
+    };
+  }).filter((state) => state.constraint !== null);
+  const recoveryPaused = injuryConstraint?.severity === 'stop';
+  const pausedPain = injuryStates.find((state) => state.constraint?.severity === 'stop' && state.pain)?.pain;
+  const recoveryExerciseIds = new Set(injuryConstraint?.recoveryExerciseIds ?? []);
+  const futureRecoverySessions = d.plan
+    ? d.plan.weeks.flatMap((planWeek) => planWeek.sessions)
+        .filter((session) =>
+          session.status === 'planned' &&
+          session.date >= d.today &&
+          (session.items.some((item) => recoveryExerciseIds.has(item.exerciseId)) ||
+            session.injuryAdapted),
+        )
+        .sort((a, b) => a.date.localeCompare(b.date))
+    : [];
+  const nextRecoverySession = futureRecoverySessions[0];
+  const recoveryWorkNames = nextRecoverySession?.items
+    .filter((item) => recoveryExerciseIds.has(item.exerciseId))
+    .map((item) => d.lib.get(item.exerciseId)?.name ?? item.exerciseId) ?? [];
+  const nextRecoveryLabel = recoveryWorkNames.length
+    ? recoveryWorkNames.join(', ')
+    : nextRecoverySession?.title;
   const todayMain = d.todaySessions.filter((s) => s.kind !== 'prehab');
   const todayPrehab = d.todaySessions.filter((s) => s.kind === 'prehab');
   const reviewWeek = reviewWeekFor(d.today);
@@ -79,17 +125,55 @@ export function TodayPage() {
         </div>
         {block && (
           <div className="text-right text-xs text-muted">
-            {BLOCK_LABELS[block.kind]} block
+            {injuryConstraint ? `Underlying block: ${BLOCK_LABELS[block.kind]}` : `${BLOCK_LABELS[block.kind]} block`}
             {week ? ` · week ${week.index + 1}/${block.weeks}${week.isDeload ? ' (deload)' : ''}` : ''}
             {d.settings.mode !== 'normal' && <div className="text-accent">{d.settings.mode.replace('_', ' ')} mode</div>}
           </div>
         )}
       </header>
 
+      {injuryConstraint && injuryStates.length > 0 && (
+        <Card className="border border-teal-500/40 bg-teal-500/10 text-teal-200 space-y-2">
+          <div className="flex items-start gap-2">
+            <span className="mt-1 inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-teal-400" />
+            <div className="min-w-0">
+              <h2 className="font-semibold">
+                Recovery mode · {injuryStates.map(({ injury }) => `${locationLabel(injury.location)} · ${stageDescription(injury)}`).join(' ; ')}
+              </h2>
+              <p className="mt-1 text-sm text-teal-100/80">Training is adapted while this injury recovers.</p>
+            </div>
+          </div>
+          {recoveryPaused ? (
+            <div className="rounded-xl border border-bad/50 bg-bad/10 p-3 text-fg">
+              <div className="font-semibold text-bad">Recovery loading paused today</div>
+              {pausedPain ? (
+                <p className="mt-1 text-sm">
+                  {pausedPain.reasons.join(' ')} Current pain state requires stopping finger loading.
+                </p>
+              ) : (
+                <p className="mt-1 text-sm">Current injury state requires stopping finger loading.</p>
+              )}
+            </div>
+          ) : nextRecoverySession ? (
+            <p className="text-sm">
+              Next recovery action: {nextRecoveryLabel}
+              {' · '}
+              {nextRecoverySession.date === d.today ? 'Today' : fmtDate(nextRecoverySession.date)}
+            </p>
+          ) : (
+            <p className="text-sm">No separate recovery work is scheduled; continue with the adapted plan.</p>
+          )}
+          {block && <p className="text-xs text-teal-100/70">Underlying block: {BLOCK_LABELS[block.kind]}</p>}
+        </Card>
+      )}
+
       {painAlerts.some((e) => e.light === 'red_flag') && (
         <Card className="border-bad bg-bad/10">
           <h3 className="font-semibold text-bad">Stop and see a physio</h3>
-          <p className="text-sm mt-1">A red flag was recorded ({painAlerts.filter((e) => e.light === 'red_flag').flatMap((e) => e.reasons).join(' ')}). Avoid loading this area until a professional has assessed it.</p>
+          <p className="text-sm mt-1">
+            A red flag was recorded ({painAlerts.filter((e) => e.light === 'red_flag').flatMap((e) => e.reasons).join(' ')}).
+            {' '}Avoid loading this area until a professional has assessed it.
+          </p>
         </Card>
       )}
 
@@ -183,7 +267,10 @@ export function TodayPage() {
               <div className="font-medium">{s.title}</div>
               <div className="text-xs text-muted">{s.estDurationMin} min · finger-only</div>
             </div>
-            {s.status === 'done' ? <Badge cls="bg-ok/15 text-ok">Done</Badge> : <Button small onClick={() => navigate(`session/${s.id}`)}>Start</Button>}
+            <div className="flex items-center gap-1">
+              {s.injuryAdapted && <Badge cls={RECOVERY_BADGE_CLASS}>Recovery</Badge>}
+              {s.status === 'done' ? <Badge cls="bg-ok/15 text-ok">Done</Badge> : <Button small onClick={() => navigate(`session/${s.id}`)}>Start</Button>}
+            </div>
           </Card>
         ))}
       </Section>
@@ -193,7 +280,14 @@ export function TodayPage() {
           <div className="space-y-2">
             {painAlerts.map((e) => (
               <Card key={e.key} className="flex items-center justify-between gap-3">
-                <div className="text-sm">{e.reasons.join(' ')}</div>
+                <div className="text-sm">
+                  {injuryStates.filter((state) => locationKey(state.injury.location) === e.key).map((state) => (
+                    <div key={state.injury.id} className="mb-1 font-medium text-teal-200">
+                      Linked to active injury · {locationLabel(state.injury.location)}
+                    </div>
+                  ))}
+                  {e.reasons.join(' ')}
+                </div>
                 <Badge cls={PAIN_STYLE[e.light].cls}>{PAIN_STYLE[e.light].label}</Badge>
               </Card>
             ))}

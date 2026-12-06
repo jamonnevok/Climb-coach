@@ -53,6 +53,8 @@ export const BLOCK_COLORS: Record<BlockKind, string> = {
   taper: 'bg-lime-500',
 };
 
+export const RECOVERY_BADGE_CLASS = 'bg-teal-500/15 text-teal-300 border border-teal-500/40';
+
 export const ZONE_STYLE: Record<AcwrZone, { label: string; cls: string }> = {
   none: { label: 'No data', cls: 'bg-line text-muted' },
   calibrating: { label: 'Calibrating', cls: 'bg-sky-500/15 text-sky-400' },

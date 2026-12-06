@@ -371,7 +371,7 @@
   },
   "loadMode": "target_force_kg",
   "fingerIntensity": "low",
-  "rationale": "Short (<10 min) low-intensity loading bouts. Based on engineered-ligament data (in vitro) — extrapolation to finger pulleys is EXPERIMENTAL.",
+  "rationale": "Short, low-intensity loading bouts. Based on engineered-ligament data (in vitro); extrapolation to finger pulleys is EXPERIMENTAL. Use conservative test-based or user-set loading, not a fixed percentage.",
   "references": [
    "baar2017"
   ],
@@ -388,8 +388,8 @@
   ],
   "edgeMm": 20,
   "cues": [
-   "~30-40 % of your peak force per hand",
-   "Pain-free, no fatigue",
+   "Choose a conservative test-based or user-set load; do not use a fixed percentage.",
+   "Keep pain at or below 2/10 during and not worse the next morning.",
    "Can be repeated 6 h later"
   ]
  },
@@ -454,6 +454,98 @@
   "references": [],
   "evidence": "coaching_practice",
   "equipment": []
+ },
+ {
+  "id": "pulley_rehab_nohang_iso",
+  "name": "Pulley recovery isometrics (no-hang, open hand)",
+  "category": "prehab",
+  "timer": {
+   "kind": "isometric",
+   "sets": 1,
+   "reps": 6,
+   "workS": 30,
+   "restS": 30,
+   "setRestS": 0
+  },
+  "loadMode": "target_force_kg",
+  "fingerIntensity": "low",
+  "rationale": "Conservative coaching parameter, not a validated loading target. Use a test-based or user-set load that keeps pain at or below 2/10 during exercise and is not worse the next morning.",
+  "references": [],
+  "evidence": "coaching_practice",
+  "equipment": [
+   "no_hang_device",
+   "loading_pin",
+   "tindeq"
+  ],
+  "defaultGrip": "open_hand",
+  "gripOptions": [
+   "open_hand"
+  ],
+  "edgeMm": 20,
+  "cues": [
+   "Choose a conservative, repeatable load; do not use a fixed percentage.",
+   "Keep pain at or below 2/10 during and not worse the next morning."
+  ]
+ },
+ {
+  "id": "pulley_rehab_easy_climbing",
+  "name": "Pulley recovery easy climbing (large open-hand holds)",
+  "category": "climbing",
+  "timer": {
+   "kind": "arc",
+   "sets": 1,
+   "reps": 1,
+   "workS": 0,
+   "restS": 0,
+   "setRestS": 0,
+   "totalS": 900
+  },
+  "loadMode": "grade",
+  "fingerIntensity": "low",
+  "rationale": "Conservative coaching parameter: brief, easy climbing on large holds only, with an open-hand grip and no dynamic or painful moves. Keep pain at or below 2/10 during and not worse the next morning.",
+  "references": [],
+  "evidence": "coaching_practice",
+  "equipment": [
+   "climbing_wall"
+  ],
+  "defaultGrip": "jug",
+  "gripOptions": [
+   "jug",
+   "open_hand"
+  ]
+ },
+ {
+  "id": "pulley_rehab_grip_reintro",
+  "name": "Pulley recovery grip reintroduction (test-based)",
+  "category": "prehab",
+  "timer": {
+   "kind": "isometric",
+   "sets": 1,
+   "reps": 4,
+   "workS": 15,
+   "restS": 45,
+   "setRestS": 60
+  },
+  "loadMode": "target_force_kg",
+  "fingerIntensity": "moderate",
+  "rationale": "Conservative coaching parameter, not a validated loading target. Use a test-based or user-set load and permitted grip that keeps pain at or below 2/10 during exercise and is not worse the next morning.",
+  "references": [],
+  "evidence": "coaching_practice",
+  "equipment": [
+   "no_hang_device",
+   "loading_pin",
+   "tindeq"
+  ],
+  "defaultGrip": "open_hand",
+  "gripOptions": [
+   "open_hand",
+   "half_crimp"
+  ],
+  "edgeMm": 20,
+  "cues": [
+   "Use only a permitted grip and a conservative test-based or user-set load.",
+   "Keep pain at or below 2/10 during and not worse the next morning."
+  ]
  },
  {
   "id": "weighted_pullup",
