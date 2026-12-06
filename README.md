@@ -1,5 +1,21 @@
 # Climb Coach
 
+## Shareable GitHub Pages use
+
+For a new climber:
+
+1. Open the HTTPS Pages URL.
+2. Choose **Quick Start** and answer the short level, goal and schedule questions.
+3. Create the first plan, then continue to **Today**.
+4. Data stays in this browser's IndexedDB. Sharing the URL does not share a climber's history.
+5. Add assessments or connections later in Settings. They are optional.
+
+Clearing browser site data removes the local copy unless cloud backup or a downloaded backup is configured.
+
+Pages is published from the repository's production branch through `.github/workflows/deploy.yml`.
+The repository setting is **Settings → Pages → Source: GitHub Actions**. The URL format is
+`https://<owner>.github.io/<repository>/`.
+
 Personal climbing training app: assessment → weakness ranking → block plan, guided timer with
 Tindeq Progressor, load & A2-pulley protection, pain monitoring, sync between phone and laptop.
 

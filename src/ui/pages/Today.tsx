@@ -73,6 +73,9 @@ export function TodayPage() {
   const [checkin, setCheckin] = useState(false);
   const [quick, setQuick] = useState(false);
   const [review, setReview] = useState(false);
+  const [firstPlanReady, setFirstPlanReady] = useState(() => {
+    try { return sessionStorage.getItem('climbcoach:firstPlanReady') === 'true'; } catch { return false; }
+  });
   const rd = d.readinessToday;
   const sleep = data.sleep.filter((s) => s.date === d.today).sort((a) => (a.source === 'garmin' ? -1 : 1))[0];
   const block = d.plan?.macro[d.plan.currentBlockIndex];
@@ -131,6 +134,25 @@ export function TodayPage() {
           </div>
         )}
       </header>
+
+      {firstPlanReady && d.plan && (
+        <Card className="space-y-2 border border-accent/40">
+          <h2 className="font-semibold">Your first training block is ready.</h2>
+          <p className="text-sm text-muted">
+            Start with the next planned session below. You can improve recommendations later by logging training.
+          </p>
+          <Button
+            small
+            tone="ghost"
+            onClick={() => {
+              try { sessionStorage.removeItem('climbcoach:firstPlanReady'); } catch {}
+              setFirstPlanReady(false);
+            }}
+          >
+            Got it
+          </Button>
+        </Card>
+      )}
 
       {injuryConstraint && injuryStates.length > 0 && (
         <Card className="border border-teal-500/40 bg-teal-500/10 text-teal-200 space-y-2">

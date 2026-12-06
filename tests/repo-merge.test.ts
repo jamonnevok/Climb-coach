@@ -45,8 +45,8 @@ describe('Repo', () => {
     const s = await repo.getSettings();
     expect(s.sessionsPerWeek).toBe(3);
     const p = await repo.getProfile();
-    expect(p.bodyMassKg).toBe(74);
-    expect(p.goal.grade).toBe('7c');
+    expect(p.bodyMassKg).toBe(70);
+    expect(p.goal.grade).toBe('unknown');
   });
 
   it('keeps dated profile history; latest wins', async () => {
@@ -55,7 +55,7 @@ describe('Repo', () => {
     await r1.getProfile();
     const r2 = new Repo(storage, at('2026-12-15T09:00:00Z'));
     await r2.updateProfile({ bodyMassKg: 73 });
-    expect((await r2.profileHistory()).map((p) => p.bodyMassKg)).toEqual([74, 73]);
+    expect((await r2.profileHistory()).map((p) => p.bodyMassKg)).toEqual([70, 73]);
     expect((await r2.getProfile()).bodyMassKg).toBe(73);
   });
 

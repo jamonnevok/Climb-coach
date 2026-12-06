@@ -53,7 +53,7 @@ export function buildColdStartSeed(input: ColdStartInput, seededAt: ISODate): Co
   };
 }
 
-/** Pre-filled suggestion for the owner's profile (3 sessions x 90 min, moderate-hard). */
+/** Generic starting estimate for a typical week (3 sessions x 90 min, moderate-hard). */
 export const SUGGESTED_COLD_START: ColdStartInput = {
   sessionsPerWeek: 3,
   avgDurationMin: 90,

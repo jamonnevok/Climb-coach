@@ -21,7 +21,7 @@ function make(iso = '2026-11-23T08:00:00Z') {
 async function seeded() {
   const m = make();
   await m.svc.boot();
-  await m.svc.updateSettings({ coldStart: buildColdStartSeed(SUGGESTED_COLD_START, '2026-11-23'), onboardingDone: true });
+  await m.svc.updateSettings({ coldStart: buildColdStartSeed(SUGGESTED_COLD_START, '2026-11-23'), newbornSuggestFrom: '2027-03-01', onboardingDone: true });
   for (const b of BENCHMARKS) await m.svc.saveBenchmark({ ...b, id: undefined, createdAt: undefined, updatedAt: undefined });
   return m;
 }

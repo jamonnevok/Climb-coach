@@ -63,8 +63,8 @@ function SyncCard() {
   return (
     <Card className="space-y-3">
       <div className="flex items-center justify-between">
-        <span className="font-semibold">Phone ↔ laptop sync</span>
-        {connected ? <Badge cls="bg-ok/15 text-ok">On</Badge> : <Badge>Off</Badge>}
+        <span className="font-semibold">Cloud backup & sync</span>
+        {connected ? <Badge cls="bg-ok/15 text-ok">Connected</Badge> : <Badge>Not connected</Badge>}
       </div>
       {connected ? (
         <>
@@ -97,7 +97,7 @@ function SyncCard() {
             Create a GitHub token with the <b>gist</b> permission (README, step 4), paste it below. On the first device leave Gist ID empty: a private gist is created. On the second device, the same token finds it automatically.
           </p>
           <Field label="GitHub token (stored on this device only)">
-            <input type="password" autoComplete="off" value={token} onChange={(e) => setTok(e.target.value)} placeholder="github_pat_… or ghp_…" />
+            <input type="password" autoComplete="off" value={token} onChange={(e) => setTok(e.target.value)} placeholder="Paste token" />
           </Field>
           <Field label="Gist ID (optional)">
             <input value={gistId} onChange={(e) => setGistId(e.target.value)} placeholder="auto" />
@@ -116,8 +116,8 @@ function GarminCard() {
   return (
     <Card className="space-y-2">
       <div className="flex items-center justify-between">
-        <span className="font-semibold">Garmin (sleep, HRV, resting HR, Body Battery)</span>
-        {dev.garminFetchedAt ? <Badge cls="bg-ok/15 text-ok">Active</Badge> : <Badge>Not set up</Badge>}
+        <span className="font-semibold">Add sleep and recovery data</span>
+        {dev.garminFetchedAt ? <Badge cls="bg-ok/15 text-ok">Connected</Badge> : <Badge>Not connected</Badge>}
       </div>
       {dev.garminFetchedAt ? (
         <p className="text-sm text-muted">
@@ -314,7 +314,7 @@ function BackupCard() {
 
 export function DataSection() {
   return (
-    <Section title="Data">
+    <Section title="Connections">
       <div className="space-y-3">
         <SyncCard />
         <GarminCard />

@@ -313,6 +313,36 @@ export function SettingsPage() {
     <div className="space-y-6">
       <h1 className="text-2xl font-bold">Settings</h1>
 
+      <Section title="Improve personalization">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Card className="space-y-2">
+            <div className="font-semibold">Assessment</div>
+            <p className="text-sm text-muted">Refine training loads and priorities.</p>
+            <Button small tone="ghost" onClick={() => setPanel('questionnaire')}>Add assessment</Button>
+          </Card>
+          <Card className="space-y-2">
+            <div className="font-semibold">Board logbook</div>
+            <p className="text-sm text-muted">Import your board climbing history.</p>
+            <Button small tone="ghost" onClick={() => { location.hash = '#/settings'; document.querySelector('[aria-label="Import board logbook"]')?.scrollIntoView(); }}>Import logbook</Button>
+          </Card>
+          <Card className="space-y-2">
+            <div className="font-semibold">Finger force</div>
+            <p className="text-sm text-muted">Measure finger force.</p>
+            <Badge>Not connected</Badge>
+          </Card>
+          <Card className="space-y-2">
+            <div className="font-semibold">Sleep and recovery</div>
+            <p className="text-sm text-muted">Add sleep and recovery information.</p>
+            <Badge>Not connected</Badge>
+          </Card>
+          <Card className="space-y-2 sm:col-span-2">
+            <div className="font-semibold">Cloud backup</div>
+            <p className="text-sm text-muted">Back up and sync your data across devices.</p>
+            <Badge>Not connected</Badge>
+          </Card>
+        </div>
+      </Section>
+
       <Section title="Profile" action={<button className="text-sm text-accent" onClick={() => setPanel('profile')}>Edit</button>}>
         <Card className="text-sm space-y-1">
           <div>{d.profile.bodyMassKg} kg · {d.profile.heightCm} cm · {new Date().getFullYear() - d.profile.birthYear} y</div>
@@ -427,7 +457,7 @@ export function SettingsPage() {
         </Card>
       </Section>
 
-      <Section title="Tindeq Progressor">
+      <Section title="Finger force (Tindeq)">
         <Card className="space-y-2">
           <TindeqConnect />
           {s.tindeq.deviceName && <p className="text-xs text-muted">Remembered: {s.tindeq.deviceName}. Do not pair it in Android Bluetooth settings — connect from the app.</p>}

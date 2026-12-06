@@ -81,16 +81,16 @@ describe('prescriptions', () => {
   const rx = rxContext(profile(), BENCHMARKS);
   const ex = (id: string) => lib.get(id)!;
   it('max hang = % of (BM + max) − BM, rounded to 0.5 kg', () => {
-    // ref 96 kg: 0.88 -> 84.48 - 74 = 10.48 -> 10.5
-    expect(prescribeLoad('max_hang', ex('max_hang_20_hc'), rx, 0.88, 1).value).toBe(10.5);
-    // deload -15 %: 96 * 0.88 * 0.85 - 74 = -2.2 -> -2 (assisted)
-    expect(prescribeLoad('max_hang', ex('max_hang_20_hc'), rx, 0.88, 0.85).value).toBe(-2);
+    // ref 86 kg: 0.88 -> 75.68 - 68 = 7.68 -> 7.5
+    expect(prescribeLoad('max_hang', ex('max_hang_20_hc'), rx, 0.88, 1).value).toBe(7.5);
+    // deload -15 %: 86 * 0.88 * 0.85 - 68 = -3.672 -> -3.5 (assisted)
+    expect(prescribeLoad('max_hang', ex('max_hang_20_hc'), rx, 0.88, 0.85).value).toBe(-3.5);
   });
   it('pull-ups from Epley 1RM; repeaters keep a margin of assistance', () => {
-    // 3RM +25: 1RM total = 99 * 1.1 = 108.9 ; x 0.87 = 94.74 - 74 = 20.74 -> 20.5
-    expect(prescribeLoad('pullup', ex('weighted_pullup'), rx, 1, 1).value).toBe(20.5);
-    // test removed 15 kg + 5 % BW (3.7) = 18.7 -> 18.5
-    expect(prescribeLoad('repeaters', ex('repeaters_7_3'), rx, 1, 1).value).toBe(18.5);
+    // 3RM +23: 1RM total = 91 * 1.1 = 100.1 ; x 0.87 = 87.087 - 68 = 19.087 -> 19
+    expect(prescribeLoad('pullup', ex('weighted_pullup'), rx, 1, 1).value).toBe(19);
+    // test removed 18 kg + 5 % BW (3.4) = 21.4 -> 21.5
+    expect(prescribeLoad('repeaters', ex('repeaters_7_3'), rx, 1, 1).value).toBe(21.5);
   });
   it('without benchmarks, loads are null with a note', () => {
     const empty = rxContext(profile(), []);

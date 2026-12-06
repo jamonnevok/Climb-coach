@@ -20,10 +20,10 @@ jobs:
         with:
           node-version: 20
       - name: Install
-        run: npm install --no-audit --no-fund
+        run: npm ci
       - name: Type-check
         run: npm run typecheck
       - name: Unit tests
         run: npm test
       - name: Build
-        run: npx vite build
+        run: npm run build
