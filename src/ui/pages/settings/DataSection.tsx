@@ -11,6 +11,7 @@ import { getBackupStore, pulledChanges, syncNow } from '../../../sync/autoSync';
 import { createBackup, type BackupMeta } from '../../../sync/backup';
 import { buildCsvFiles, zipFiles } from '../../../sync/csv';
 import { autoDownload } from '../../../sync/download';
+import { previewKilterCsv, type KilterImportPreview } from '../../../sync/kilter';
 
 const ago = (iso: string | null) => {
   if (!iso) return 'never';
@@ -177,6 +178,83 @@ function ExportCard() {
   );
 }
 
+export function KilterImportPreviewCard({ preview, onImport }: { preview: KilterImportPreview; onImport: () => void }) {
+  const ascents = preview.records.filter((record) => record.climb.kilter.isAscent).length;
+  const failures = preview.records.length - ascents;
+  return (
+    <Card className="space-y-3">
+      <div className="font-semibold">Kilter logbook preview</div>
+      <div className="grid grid-cols-2 gap-2 text-sm">
+        <div>{ascents} ascents</div>
+        <div>{failures} attempts/failures</div>
+        <div>{preview.newRecords} new</div>
+        <div>{preview.existingDuplicates} already imported</div>
+        <div>{preview.updates} updated</div>
+        <div>{preview.rejectedRows.length} rejected</div>
+      </div>
+      {preview.duplicateRows > 0 && <p className="text-xs text-muted">{preview.duplicateRows} exact duplicate row(s) in this file will be skipped.</p>}
+      {preview.rejectedRows.length > 0 && (
+        <details className="text-xs text-muted">
+          <summary>Rejected rows and reasons</summary>
+          <ul className="mt-1 space-y-1">
+            {preview.rejectedRows.map((row) => <li key={`${row.line}-${row.reason}`}>Line {row.line}: {row.reason}</li>)}
+          </ul>
+        </details>
+      )}
+      <Button className="w-full" disabled={!preview.records.length} onClick={onImport}>Confirm import</Button>
+    </Card>
+  );
+}
+
+function KilterImportCard() {
+  const { svc, run, d } = useStore();
+  const file = useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = useState<KilterImportPreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+
+  const selectFile = async (selected: File | undefined) => {
+    if (!selected) return;
+    setError(null);
+    setResult(null);
+    try {
+      const currentClimbs = await svc.repo.list('climbs', { includeDeleted: true });
+      setPreview(previewKilterCsv(await selected.text(), currentClimbs, d.today));
+    } catch (reason) {
+      setPreview(null);
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+    if (file.current) file.current.value = '';
+  };
+
+  const confirmImport = () => {
+    if (!preview) return;
+    void run(async () => {
+      const imported = await svc.importKilterLogbook(preview);
+      setResult(`Import complete: ${imported.created} new, ${imported.updated} updated, ${imported.skipped} skipped, ${imported.rejected} rejected.`);
+      setPreview(null);
+    });
+  };
+
+  return (
+    <Card className="space-y-3">
+      <div className="font-semibold">Import Kilter logbook</div>
+      <p className="text-sm text-muted">Your Kilter password is not required. Export/download your logbook separately and import the CSV here.</p>
+      <input
+        ref={file}
+        type="file"
+        accept=".csv,text/csv"
+        className="hidden"
+        onChange={(event) => void selectFile(event.target.files?.[0])}
+      />
+      <Button className="w-full" tone="ghost" onClick={() => file.current?.click()}>Choose Kilter CSV…</Button>
+      {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+      {result && <p className="text-sm text-ok">{result}</p>}
+      {preview && <KilterImportPreviewCard preview={preview} onImport={confirmImport} />}
+    </Card>
+  );
+}
+
 function BackupCard() {
   const { svc, run, d } = useStore();
   const [items, setItems] = useState<BackupMeta[]>([]);
@@ -240,6 +318,7 @@ export function DataSection() {
       <div className="space-y-3">
         <SyncCard />
         <GarminCard />
+        <KilterImportCard />
         <ExportCard />
         <BackupCard />
       </div>

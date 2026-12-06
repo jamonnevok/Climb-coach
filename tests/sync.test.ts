@@ -107,6 +107,38 @@ describe('gist sync', () => {
     expect(getDeviceState().lastSyncAt).toBe('2026-11-21T10:00:00.000Z');
   });
 
+  it('preserves optional Kilter metadata through Gist snapshots', async () => {
+    const gh = new FakeGitHub();
+    const client = new GistClient('tok', gh.fetch);
+    const phone = device('2026-11-21T08:00:00Z');
+    const imported = await phone.repo.save('climbs', {
+      ...climb('6B+'),
+      date: '2026-11-20',
+      name: 'Kilter problem',
+      discipline: 'boulder',
+      style: 'flash',
+      setting: 'board',
+      board: 'Kilter',
+      boardAngleDeg: 40,
+      kilter: {
+        sourceKey: 'kilter:v1:stable',
+        loggedGrade: '6B',
+        displayedGrade: '6B+',
+        isBenchmark: true,
+        isMirror: false,
+        isRepeat: false,
+        isAscent: true,
+        sessionsCount: 1,
+        triesTotal: 1,
+        comment: 'board send',
+      },
+    });
+    const { gistId } = await connectGist(phone.repo, client, null);
+    const remote = device('2026-11-21T09:00:00Z');
+    await sync(remote.repo, client, gistId);
+    expect((await remote.repo.list('climbs'))[0].kilter).toEqual(imported.kilter);
+  });
+
   it('deletions propagate through the gist', async () => {
     const gh = new FakeGitHub();
     const client = new GistClient('tok', gh.fetch);
@@ -244,6 +276,27 @@ describe('csv', () => {
     expect(files['weekly_load.csv'].trim().split('\r\n')[1]).toBe('2026-11-16;2026-11-22;2;170;1038;53,3;0');
   });
 
+  it('exports optional Kilter metadata in climbs.csv', () => {
+    const snap = {
+      stores: {
+        sessions: [],
+        climbs: [{
+          id: 'k1', createdAt: '', updatedAt: '', date: '2026-11-20', discipline: 'boulder', grade: '6B+', style: 'flash',
+          angle: 'steep', setting: 'board', board: 'Kilter', boardAngleDeg: 40, grips: [], attempts: 1,
+          kilter: {
+            sourceKey: 'kilter:v1:stable', loggedGrade: '6B', displayedGrade: '6B+', isBenchmark: true, isMirror: false,
+            isRepeat: false, isAscent: true, sessionsCount: 1, triesTotal: 1, comment: 'board send',
+          },
+        }],
+        checkins: [], sleep: [], benchmarks: [], pain: [],
+      },
+    } as unknown as Snapshot;
+    const climbsCsv = buildCsvFiles(snap, { decimalComma: false })['climbs.csv'];
+    expect(climbsCsv).toContain('kilter_source_key');
+    expect(climbsCsv).toContain('kilter:v1:stable');
+    expect(climbsCsv).toContain('board send');
+  });
+
   it('zip: valid structure and CRC', () => {
     expect(crc32(new TextEncoder().encode('123456789')).toString(16)).toBe('cbf43926');
     const z = zipFiles({ 'a.csv': 'x;y\r\n', 'b.csv': 'é' });
@@ -271,5 +324,23 @@ describe('weekly backup', () => {
     expect(list[0].date).toBe('2026-11-19');
     const json = await store.get(list[0].id);
     expect((JSON.parse(json!) as Snapshot).stores.climbs).toHaveLength(1);
+  });
+
+  it('keeps Kilter source metadata in the JSON backup snapshot', async () => {
+    const r = device('2026-11-01T08:00:00Z');
+    const imported = await r.repo.save('climbs', {
+      ...climb('6B'),
+      kilter: {
+        sourceKey: 'kilter:v1:backup',
+        isBenchmark: false,
+        isMirror: false,
+        isRepeat: false,
+        isAscent: false,
+      },
+    });
+    const store = new MemoryBackupStore();
+    const backup = await createBackup(r.repo, store, false, new Date('2026-11-01T08:00:00Z'));
+    const saved = JSON.parse((await store.get(backup.meta.id))!) as Snapshot;
+    expect(saved.stores.climbs[0].kilter).toEqual(imported.kilter);
   });
 });

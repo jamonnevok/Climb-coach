@@ -20,7 +20,7 @@ UI (src/ui)  ──calls──▶  Services (src/app/services.ts)  ──▶  Re
 | `src/engine` | load (Foster sRPE, finger-load index, EWMA ACWR, caps), coldStart, readiness, assessment (weakness ranking), progression, planRules, planGenerator, planOps, adaptation, pain, weeklyReview, injuryPatterns, library | pure, deterministic, tested |
 | `src/timer` | `timerEngine` (wall-clock state machine), `guidedSession`, `cues` (audio / voice / vibration), `wakeLock` | engine is pure; cues/wakeLock are browser-only |
 | `src/tindeq` | `protocol` (TLV encode/decode), `progressor` (client, transport-agnostic), `webBluetooth` (transport), `forceAnalysis`, `repeaterMonitor` | protocol + analysis are pure |
-| `src/sync` | `gist` (sync), `garmin` (parser/import), `csv` (+ zip writer), `backup`, `autoSync`, `deviceState`, `download` | network code isolated here |
+| `src/sync` | `gist` (sync), `garmin` and `kilter` (local CSV parsers/import), `csv` (+ zip writer), `backup`, `autoSync`, `deviceState`, `download` | network code isolated here |
 | `src/app` | `services` (actions), `derive` (everything the UI shows), `proposals` (daily rule run, dedup by key), `reminders` | glue between engines and UI |
 | `src/ui` | `App`, hash `router`, `store` (context), `components/*`, `pages/*` | no business rules in components |
 | `scripts` | `garmin-sync.mjs` (GitHub Action) | logs counts only, never values |
@@ -41,7 +41,7 @@ tombstone (`deleted: true`), purged after 180 days. Units are metric.
 | `plans` | id | `macro` (blocks) + `weeks` (current block only) + `currentBlockIndex`; future injury-adapted sessions retain their unmodified prescription in an optional session baseline |
 | `planVersions` | id | full plan snapshot + date + reason + actor on every change |
 | `sessions` | id | sets, sRPE, duration; cached `globalLoad`, `fingerLoad`, `restrictedGripLoad` |
-| `climbs` | id | grade, style, tries/burns, angle, setting, rock, grips |
+| `climbs` | id | grade, style, tries/burns, angle, setting, rock, grips; optional Kilter source metadata |
 | `checkins` | `checkin-<date>` | one per day (deterministic id = no duplicates across devices) |
 | `sleep` | `sleep-<date>-<source>` | manual or Garmin; Garmin preferred |
 | `pain`, `injuries` | id | body-map location, moment, 0–10, red flags; episodes with protocol stage |
@@ -82,6 +82,24 @@ existing exercises and that every reference id exists.
 The same chain runs for the local database (with a pre-migration copy kept), for imported
 files and for snapshots pulled from the Gist. Data written by a *newer* app version is refused
 with a clear message (update the app first).
+
+### Kilter logbook file import
+
+`BoardLib Kilter CSV → local parse/preview → normalize → Services merge → Repo → ClimbLog → existing assessment and grade-pyramid stats`.
+This is a user-selected file import only: the PWA does not authenticate to Kilter, make Kilter
+network requests, or collect/store a Kilter password. The BoardLib 0.16 columns are
+`board`, `angle`, `climb_name`, `date`, `logged_grade`, `displayed_grade`, `is_benchmark`,
+`tries`, `is_mirror`, `sessions_count`, `tries_total`, `is_repeat`, `is_ascent`, and `comment`.
+The visible grade is `displayed_grade` when present, otherwise `logged_grade`; BoardLib's default
+`Font/Hueco` grade label is accepted only when its Font component matches the existing
+Fontainebleau ladder. Blank benchmark/mirror fields remain unknown, not false. Since the CSV
+does not include the Kilter climb/log UUIDs, identity uses normalized
+board, angle, date, climb name, mirror status, and that entry's occurrence slot in file order.
+Exact duplicate rows within one file are collapsed; comments, grades, tries, and other mutable
+metadata do not form the identity and are merged on re-import. Successful rows become boulder
+board sends, failed rows remain `style: attempt`, and source metadata is retained on `ClimbLog`.
+Optional metadata needs no schema migration and travels with JSON snapshots, backups, Gist
+sync, and the explicit climbs CSV export.
 
 ## Key algorithms (one line each)
 

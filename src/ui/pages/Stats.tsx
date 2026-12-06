@@ -5,8 +5,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ForceCurve } from '../../data/schema';
 import { addDays } from '../../lib/dates';
-import { fontIndex, sportIndex } from '../../lib/grades';
 import { weeklyBars } from '../../engine/load';
+import { gradePyramid } from '../../engine/statistics';
 import { useStore } from '../store';
 import { fmtDate } from '../format';
 import { Card, Empty, Section, Segmented } from '../components/ui';
@@ -53,17 +53,7 @@ export function StatsPage() {
     });
   }, [data.pain, d.today, range]);
 
-  const pyramid = useMemo(() => {
-    const idx = discipline === 'route' ? sportIndex : fontIndex;
-    const counts = new Map<string, { sends: number; attempts: number }>();
-    for (const c of data.climbs.filter((x) => x.discipline === discipline && x.date >= from)) {
-      const k = counts.get(c.grade) ?? { sends: 0, attempts: 0 };
-      if (c.style === 'attempt') k.attempts++;
-      else k.sends++;
-      counts.set(c.grade, k);
-    }
-    return [...counts.entries()].map(([grade, v]) => ({ grade, ...v })).sort((a, b) => idx(b.grade) - idx(a.grade));
-  }, [data.climbs, discipline, from]);
+  const pyramid = useMemo(() => gradePyramid(data.climbs, discipline, from), [data.climbs, discipline, from]);
 
   return (
     <div className="space-y-6">

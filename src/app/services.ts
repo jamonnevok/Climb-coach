@@ -46,6 +46,25 @@ import { readinessSeries } from '../engine/readiness';
 import { webBluetoothAvailable } from '../tindeq/webBluetooth';
 import { derive, type AppData, type Derived } from './derive';
 import { computeProposals, expiredProposals } from './proposals';
+import { mergeKilterClimb, sameKilterClimb, type KilterImportPreview } from '../sync/kilter';
+
+export interface KilterImportResult {
+  created: number;
+  updated: number;
+  skipped: number;
+  rejected: number;
+}
+
+function kilterRecordId(sourceKey: string): string {
+  let first = 2166136261;
+  let second = 0x9e3779b9;
+  for (let i = 0; i < sourceKey.length; i++) {
+    const code = sourceKey.charCodeAt(i);
+    first = Math.imul(first ^ code, 16777619) >>> 0;
+    second = Math.imul(second ^ (code + i), 2246822519) >>> 0;
+  }
+  return `kilter-${first.toString(36)}-${second.toString(36)}`;
+}
 
 export class Services {
   constructor(public repo: Repo, private clock: () => Date = () => new Date()) {}
@@ -174,6 +193,44 @@ export class Services {
     const saved = await this.repo.save('climbs', c);
     if (saved.sessionLogId) await this.recomputeSession(saved.sessionLogId);
     return saved;
+  }
+
+  /** Merge a locally parsed Kilter CSV into the authoritative ClimbLog history. */
+  async importKilterLogbook(preview: KilterImportPreview): Promise<KilterImportResult> {
+    const existing = await this.repo.list('climbs', { includeDeleted: true });
+    const bySourceKey = new Map(existing.filter((climb) => climb.kilter).map((climb) => [climb.kilter!.sourceKey, climb]));
+    const existingIds = new Set(existing.map((climb) => climb.id));
+    const reservedIds = new Set<string>();
+    const saves: (Draft<ClimbLog> | ClimbLog)[] = [];
+    let created = 0;
+    let updated = 0;
+    let skipped = preview.duplicateRows;
+
+    for (const record of preview.records) {
+      const current = bySourceKey.get(record.sourceKey);
+      if (current) {
+        const merged = mergeKilterClimb(current, record.climb);
+        if (sameKilterClimb(current, merged) && !current.deleted) {
+          skipped++;
+          continue;
+        }
+        saves.push(merged);
+        bySourceKey.set(record.sourceKey, merged);
+        updated++;
+        continue;
+      }
+
+      const id = kilterRecordId(record.sourceKey);
+      if (existingIds.has(id) || reservedIds.has(id)) {
+        throw new Error('Kilter import identity collided with an existing climb ID; no manual climb was changed.');
+      }
+      saves.push({ ...record.climb, id });
+      reservedIds.add(id);
+      created++;
+    }
+
+    if (saves.length) await this.repo.saveMany('climbs', saves);
+    return { created, updated, skipped, rejected: preview.rejectedRows.length };
   }
 
   async deleteClimb(c: ClimbLog): Promise<void> {

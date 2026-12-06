@@ -457,6 +457,19 @@ export interface ClimbLog extends BaseRecord {
   /** Tries (boulders) or burns (routes). */
   attempts: number;
   notes?: string;
+  /** Source metadata for locally imported Kilter logbook rows; no credentials are stored. */
+  kilter?: {
+    sourceKey: string;
+    loggedGrade?: string;
+    displayedGrade?: string;
+    isBenchmark: boolean | null;
+    isMirror: boolean | null;
+    isRepeat: boolean;
+    isAscent: boolean;
+    sessionsCount?: number;
+    triesTotal?: number;
+    comment?: string;
+  };
 }
 
 /** One per calendar day (id = `checkin-${date}`). */

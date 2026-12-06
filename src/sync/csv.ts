@@ -48,8 +48,16 @@ export function buildCsvFiles(s: Snapshot, o: CsvOptions): Record<string, string
   );
 
   files['climbs.csv'] = toCsv(
-    ['date', 'discipline', 'grade', 'style', 'attempts', 'setting', 'board', 'board_angle_deg', 'angle', 'rock', 'grips', 'name', 'session_id'],
-    byDate(live(st.climbs)).map((c) => [c.date, c.discipline, c.grade, c.style, c.attempts, c.setting, c.board, c.boardAngleDeg, c.angle, c.rock, c.grips.join(','), c.name, c.sessionLogId]),
+    [
+      'date', 'discipline', 'grade', 'style', 'attempts', 'setting', 'board', 'board_angle_deg', 'angle', 'rock', 'grips', 'name', 'session_id',
+      'kilter_source_key', 'kilter_logged_grade', 'kilter_displayed_grade', 'kilter_benchmark', 'kilter_mirror', 'kilter_repeat', 'kilter_is_ascent',
+      'kilter_sessions_count', 'kilter_tries_total', 'kilter_comment',
+    ],
+    byDate(live(st.climbs)).map((c) => [
+      c.date, c.discipline, c.grade, c.style, c.attempts, c.setting, c.board, c.boardAngleDeg, c.angle, c.rock, c.grips.join(','), c.name, c.sessionLogId,
+      c.kilter?.sourceKey, c.kilter?.loggedGrade, c.kilter?.displayedGrade, c.kilter?.isBenchmark, c.kilter?.isMirror, c.kilter?.isRepeat, c.kilter?.isAscent,
+      c.kilter?.sessionsCount, c.kilter?.triesTotal, c.kilter?.comment,
+    ]),
     o,
   );
 
