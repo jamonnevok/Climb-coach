@@ -3,6 +3,8 @@ import { Services } from '../src/app/services';
 import { Repo } from '../src/data/repo';
 import { MemoryStorage } from '../src/data/storage';
 import { previewKilterCsv } from '../src/sync/kilter';
+import type { InjuryEpisode, SessionLog } from '../src/data/schema';
+import { constraintForInjury } from '../src/engine/injuryConstraints';
 
 const HEADER = 'board,angle,climb_name,date,logged_grade,displayed_grade,is_benchmark,tries,is_mirror,sessions_count,tries_total,is_repeat,is_ascent,comment';
 const csv = (comment = '') =>
@@ -27,10 +29,12 @@ describe('Kilter import service', () => {
 
     const first = await svc.importKilterLogbook(previewKilterCsv(csv(), [], '2026-11-24'));
     expect(first).toMatchObject({ created: 1, updated: 0, skipped: 0, rejected: 0 });
+    const firstEstimate = (await svc.derived()).d.kilterLoad.totalFlu;
 
     const imported = (await repo.list('climbs')).find((climb) => climb.kilter)!;
     const second = await svc.importKilterLogbook(previewKilterCsv(csv(), [imported], '2026-11-24'));
     expect(second).toMatchObject({ created: 0, updated: 0, skipped: 1, rejected: 0 });
+    expect((await svc.derived()).d.kilterLoad.totalFlu).toBe(firstEstimate);
 
     const richer = await svc.importKilterLogbook(previewKilterCsv(csv('added detail'), [imported], '2026-11-24'));
     expect(richer).toMatchObject({ created: 0, updated: 1, skipped: 0, rejected: 0 });
@@ -54,5 +58,56 @@ describe('Kilter import service', () => {
     expect(preview.rejectedRows).toHaveLength(1);
     const result = await svc.importKilterLogbook(preview);
     expect(result).toMatchObject({ created: 1, updated: 0, skipped: 1, rejected: 1 });
+  });
+
+  it('keeps Kilter estimates separate from manual FLU and warns during prohibited recovery loading', async () => {
+    const repo = new Repo(new MemoryStorage(), () => now);
+    const svc = new Services(repo, () => now);
+    await svc.boot();
+    const manual: SessionLog = {
+      id: 'manual-overlap',
+      createdAt: '',
+      updatedAt: '',
+      date: '2026-11-20',
+      startedAt: null,
+      kind: 'training',
+      durationMin: 60,
+      sessionRPE: 5,
+      location: 'gym',
+      sets: [],
+      globalLoad: 300,
+      fingerLoad: 17,
+      restrictedGripLoad: 0,
+      source: 'manual',
+    };
+    const injury: Omit<InjuryEpisode, 'id' | 'createdAt' | 'updatedAt'> = {
+      start: '2026-11-18',
+      end: null,
+      location: { region: 'finger', side: 'right', finger: 'middle', structure: 'A2' },
+      cause: 'overuse',
+      protocolId: 'pulley_strain',
+      protocolStage: 1,
+      recoveryAccepted: true,
+      status: 'active',
+    };
+    await repo.save('sessions', manual);
+    await svc.saveInjury(injury);
+    const highLoadCsv = [
+      HEADER,
+      'Kilter,60,Hard board problem,2026-11-20,7A,7A,,8,,1,8,false,true,',
+    ].join('\r\n');
+    await svc.importKilterLogbook(previewKilterCsv(highLoadCsv, [], '2026-11-24'));
+
+    const { d } = await svc.derived();
+    const day = d.kilterLoad.days[0];
+    const savedInjury = (await repo.list('injuries'))[0];
+    expect(day).toMatchObject({ possibleManualOverlap: true, manualSessionCount: 1 });
+    expect(day.flu).toBeGreaterThan(20);
+    expect(d.kilterRecoveryWarnings.map((warning) => warning.date)).toEqual(['2026-11-20']);
+    expect(constraintForInjury(savedInjury)?.allowFingerTraining).toBe(false);
+    expect(constraintForInjury(savedInjury)?.loadFactor).toBe(0);
+    expect(d.loads).toEqual([expect.objectContaining({ date: manual.date, fingerLoad: manual.fingerLoad })]);
+    expect(d.finger.series.find((point) => point.date === manual.date)?.load).toBe(manual.fingerLoad);
+    expect(d.kilterLoad.totalFlu).not.toBe(manual.fingerLoad);
   });
 });

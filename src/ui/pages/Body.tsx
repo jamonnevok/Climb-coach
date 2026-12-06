@@ -217,6 +217,9 @@ export function BodyPage({ parts }: { parts: string[] }) {
   const active = data.injuries.filter((i) => i.status === 'active');
   const resolved = data.injuries.filter((i) => i.status === 'resolved').sort((a, b) => b.start.localeCompare(a.start));
   const history = [...data.pain].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 30);
+  const recentKilterDays = d.kilterLoad.days.filter((day) => day.date >= addDays(d.today, -27) && day.date <= d.today);
+  const recentKilterFlu = recentKilterDays.reduce((sum, day) => sum + day.flu, 0);
+  const recentKilterAttempts = recentKilterDays.reduce((sum, day) => sum + day.attempts, 0);
 
   const report = useMemo(() => {
     if (!data.injuries.length) return null;
@@ -265,8 +268,40 @@ export function BodyPage({ parts }: { parts: string[] }) {
       )}
 
       <Section title="Active injuries">
-        {active.length ? <div className="space-y-3">{active.map((i) => <RehabCard key={i.id} inj={i} />)}</div> : <Empty>None. Keep it that way: warm up, respect the caps.</Empty>}
+        {active.length ? (
+          <div className="space-y-3">
+            {d.kilterRecoveryWarnings.length > 0 && (
+              <div role="alert">
+                <Card className="border-warn/50 bg-warn/10 text-sm space-y-1">
+                  <div className="font-semibold text-warn">Estimated Kilter activity during a restriction</div>
+                  {d.kilterRecoveryWarnings.slice(-5).map((day) => (
+                    <div key={day.date}>{fmtDate(day.date)} · about {fmtNum(day.flu)} Estimated FLU</div>
+                  ))}
+                  <p className="text-xs text-muted">Estimates are separate from logged session loads and do not diagnose injury or change recovery constraints.</p>
+                </Card>
+              </div>
+            )}
+            {active.map((i) => <RehabCard key={i.id} inj={i} />)}
+          </div>
+        ) : <Empty>None. Keep it that way: warm up, respect the caps.</Empty>}
       </Section>
+
+      {recentKilterDays.length > 0 && (
+        <Section title="Recent Kilter workload · Estimated">
+          <Card className="space-y-2">
+            <div className="text-sm">{fmtNum(recentKilterFlu)} Estimated FLU · {recentKilterAttempts} tries · last 28 days</div>
+            <p className="text-xs text-muted">
+              Kept separate from logged session FLU, ACWR and injury-pattern analysis. This estimate is training-load guidance, not measured finger force or a diagnosis.
+            </p>
+            {recentKilterDays.slice().reverse().map((day) => (
+              <div key={day.date} className="border-t border-line pt-2 text-xs">
+                {fmtDate(day.date)} · {fmtNum(day.flu)} Estimated FLU
+                {day.possibleManualOverlap && <span className="text-warn"> · possible overlap with {day.manualSessionCount} logged session(s)</span>}
+              </div>
+            ))}
+          </Card>
+        </Section>
+      )}
 
       <Section title="What preceded my injuries">
         {!report || !report.episodes.length ? (

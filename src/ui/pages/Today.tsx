@@ -163,6 +163,17 @@ export function TodayPage() {
           ) : (
             <p className="text-sm">No separate recovery work is scheduled; continue with the adapted plan.</p>
           )}
+          {d.kilterRecoveryWarnings.length > 0 && (
+            <div role="alert" className="rounded-xl border border-warn/50 bg-warn/10 p-3 text-sm text-fg">
+              <div className="font-semibold text-warn">Estimated Kilter activity during a finger-loading restriction</div>
+              <ul className="mt-1 list-disc pl-5">
+                {d.kilterRecoveryWarnings.slice(-5).map((day) => (
+                  <li key={day.date}>{fmtDate(day.date)} · about {fmtNum(day.flu)} Estimated FLU</li>
+                ))}
+              </ul>
+              <p className="mt-1 text-xs text-muted">This is an inconsistency to review, not a diagnosis. The estimate does not change or loosen recovery constraints.</p>
+            </div>
+          )}
           {block && <p className="text-xs text-teal-100/70">Underlying block: {BLOCK_LABELS[block.kind]}</p>}
         </Card>
       )}

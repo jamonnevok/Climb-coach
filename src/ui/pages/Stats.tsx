@@ -8,7 +8,7 @@ import { addDays } from '../../lib/dates';
 import { weeklyBars } from '../../engine/load';
 import { gradePyramid } from '../../engine/statistics';
 import { useStore } from '../store';
-import { fmtDate } from '../format';
+import { fmtDate, fmtNum } from '../format';
 import { Card, Empty, Section, Segmented } from '../components/ui';
 import { BarChart, ForceCurveChart, LineChart, Pyramid } from '../components/charts';
 import { AcwrInfo, ZoneChip } from '../components/widgets';
@@ -31,6 +31,15 @@ export function StatsPage() {
 
   const from = addDays(d.today, -range + 1);
   const weeks = weeklyBars(d.loads, d.today, Math.round(range / 7));
+  const kilterDays = d.kilterLoad.days.filter((day) => day.date >= from && day.date <= d.today);
+  const kilterWeekly = weeks.map((week) => ({
+    weekStart: week.weekStart,
+    flu: kilterDays
+      .filter((day) => day.date >= week.weekStart && day.date <= addDays(week.weekStart, 6))
+      .reduce((sum, day) => sum + day.flu, 0),
+  }));
+  const kilterFluInRange = kilterDays.reduce((sum, day) => sum + day.flu, 0);
+  const kilterAttemptsInRange = kilterDays.reduce((sum, day) => sum + day.attempts, 0);
   const gSeries = d.global.series.filter((p) => p.date >= from);
   const fSeries = d.finger.series.filter((p) => p.date >= from);
   const acwrDates = (gSeries.length >= fSeries.length ? gSeries : fSeries).map((p) => p.date);
@@ -71,6 +80,63 @@ export function StatsPage() {
               { name: 'Restricted grips', color: '#f59e0b', values: weeks.map((w) => w.restricted) },
             ]}
           />
+        </Card>
+      </Section>
+
+      <Section title="Kilter board load · Estimated">
+        <Card className="space-y-3">
+          <p className="text-sm text-muted">
+            Estimated finger-training exposure from Kilter grade, board angle and tries. This is training-load guidance, not measured finger force or tendon load.
+            It is kept separate from logged session FLU and excluded from ACWR and the weekly-load totals.
+          </p>
+          {d.kilterRecoveryWarnings.length > 0 && (
+            <div role="alert" className="rounded-xl border border-warn/50 bg-warn/10 p-3 text-sm">
+              An estimated high Kilter load overlaps an active recovery restriction. Review the date and source below; the estimate does not change recovery constraints.
+            </div>
+          )}
+          {kilterDays.length ? (
+            <>
+              <BarChart
+                labels={kilterWeekly.map((week) => week.weekStart.slice(5))}
+                series={[{ name: 'Estimated Kilter FLU', color: '#34d399', values: kilterWeekly.map((week) => Math.round(week.flu * 10) / 10) }]}
+              />
+              <div className="text-sm">
+                {fmtNum(kilterFluInRange)} Estimated FLU · {kilterAttemptsInRange} tries · {kilterDays.length} board day(s) · selected period
+              </div>
+              <p className="text-xs text-muted">
+                BoardLib tries are used per row and capped at 8 per problem for this estimate. `tries_total` is retained as source metadata but not added because its cumulative scope could double count row tries. Day grouping is by calendar date; the export does not provide a reliable session ID.
+              </p>
+              <div className="space-y-2">
+                {kilterDays.slice().reverse().map((day) => (
+                  <details key={day.date} className="rounded-xl border border-line p-3">
+                    <summary className="cursor-pointer text-sm">
+                      {fmtDate(day.date)} · {fmtNum(day.flu)} Estimated FLU · {day.attempts} tries · {day.angles.length ? day.angles.map((angle) => `${angle}°`).join(', ') : 'angle unknown'}
+                      {day.possibleManualOverlap ? ` · possible overlap with ${day.manualSessionCount} logged session(s)` : ''}
+                    </summary>
+                    {day.possibleManualOverlap && (
+                      <p className="mt-2 text-xs text-warn">
+                        Same-day logged sessions may include this climbing. Sources are not reconciled or added together; this estimate remains outside logged session load and ACWR.
+                      </p>
+                    )}
+                    <div className="mt-2 space-y-2">
+                      {day.problems.map((problem) => (
+                        <details key={problem.sourceKey} className="border-t border-line pt-2 text-xs">
+                          <summary className="cursor-pointer">
+                            {problem.grade} · {problem.attempts} tries · {problem.angle === null ? 'angle unknown' : `${problem.angle}°`} · {fmtNum(problem.flu)} Estimated FLU · {problem.confidence} confidence
+                          </summary>
+                          <ul className="mt-1 list-disc pl-4 text-muted">
+                            {problem.explanations.map((explanation) => <li key={explanation}>{explanation}</li>)}
+                          </ul>
+                        </details>
+                      ))}
+                    </div>
+                  </details>
+                ))}
+              </div>
+            </>
+          ) : (
+            <Empty>No imported Kilter activity in this range.</Empty>
+          )}
         </Card>
       </Section>
 

@@ -26,6 +26,9 @@ import { evaluatePain, recentFingerPainMax, type PainEvaluation } from '../engin
 import { readinessSeries, sleepBaseline, type ReadinessResult } from '../engine/readiness';
 import { asymmetryWatch, type AsymmetryWatch } from '../tindeq/forceAnalysis';
 import { allSessions } from '../engine/planOps';
+import { thresholds } from '../config';
+import { estimateKilterLoad, type KilterDayLoadEstimate, type KilterLoadSummary } from '../engine/kilterLoad';
+import { effectiveInjuryConstraint } from '../engine/injuryConstraints';
 
 export type AppData = Snapshot['stores'];
 
@@ -36,6 +39,8 @@ export interface Derived {
   lib: Library;
   ctx: LoadContext;
   loads: DatedLoad[];
+  kilterLoad: KilterLoadSummary;
+  kilterRecoveryWarnings: KilterDayLoadEstimate[];
   global: AcwrResult;
   finger: AcwrResult;
   restricted: AcwrResult;
@@ -84,6 +89,23 @@ export function derive(data: AppData, today: ISODate): Derived {
   const benchmarks = data.benchmarks.filter((b) => !b.deleted);
   const ctx = buildLoadContext(profile, benchmarks, lib);
   const loads = toDatedLoads(data.sessions);
+  const pain = data.pain.filter((p) => !p.deleted);
+  const painEvals = evaluatePain(pain, today);
+  const kilterLoad = estimateKilterLoad(data.climbs, data.sessions, profile.gradeBoulderBoard);
+  const kilterRecoveryWarnings = kilterLoad.days.filter((day) => {
+    if (
+      day.date > today ||
+      day.flu < thresholds.kilterLoadEstimate.recoveryWarningMinDailyFlu
+    ) return false;
+    const activeDuringDay = data.injuries.filter((injury) =>
+      !injury.deleted &&
+      injury.status === 'active' &&
+      injury.start <= day.date &&
+      (!injury.end || injury.end >= day.date),
+    );
+    const constraint = effectiveInjuryConstraint(activeDuringDay, painEvals);
+    return !!constraint && (!constraint.allowFingerTraining || constraint.loadFactor === 0);
+  });
   const cs = settings.coldStart;
   const global = computeACWR(loads, { metric: 'global', asOf: today, coldStart: cs });
   const finger = computeACWR(loads, { metric: 'finger', asOf: today, coldStart: cs });
@@ -109,7 +131,6 @@ export function derive(data: AppData, today: ISODate): Derived {
     projection = projectACWR(loads, planned, asOf, until, cs);
   }
   const reviewWeekStart = startOfWeek(today);
-  const pain = data.pain.filter((p) => !p.deleted);
   return {
     today,
     profile,
@@ -117,6 +138,8 @@ export function derive(data: AppData, today: ISODate): Derived {
     lib,
     ctx,
     loads,
+    kilterLoad,
+    kilterRecoveryWarnings,
     global,
     finger,
     restricted,
@@ -126,7 +149,7 @@ export function derive(data: AppData, today: ISODate): Derived {
     sleepBaselineH: sleepBaseline(sleep, settings, today),
     readinessToday: readiness[readiness.length - 1],
     readiness,
-    painEvals: evaluatePain(pain, today),
+    painEvals,
     fingerPainRecent: recentFingerPainMax(pain, today),
     plan,
     todaySessions,

@@ -95,6 +95,38 @@
       ]
     }
   },
+  "kilterLoadEstimate": {
+    "_doc": "Experimental Kilter training-load estimate only. It reuses the app's generic boulder attempt-time proxy; none of these factors measure finger force, hold type, contact time or tendon load.",
+    "evidence": "coaching_practice",
+    "recentBoardWindowDays": 180,
+    "minimumRecentSends": 3,
+    "fallbackReferenceGrade": "6B",
+    "gradeFactorByDelta": [
+      { "minDelta": 2, "factor": 1.25 },
+      { "minDelta": 0, "factor": 1.1 },
+      { "minDelta": -1, "factor": 1 },
+      { "minDelta": -3, "factor": 0.85 },
+      { "minDelta": -5, "factor": 0.65 },
+      { "minDelta": -99, "factor": 0.5 }
+    ],
+    "angleFactorCurve": [
+      { "degrees": 0, "factor": 0.65 },
+      { "degrees": 20, "factor": 0.75 },
+      { "degrees": 30, "factor": 0.85 },
+      { "degrees": 40, "factor": 1 },
+      { "degrees": 45, "factor": 1.08 },
+      { "degrees": 50, "factor": 1.16 },
+      { "degrees": 60, "factor": 1.35 },
+      { "degrees": 90, "factor": 1.5 }
+    ],
+    "unknownAngleFactor": 1,
+    "maxAttemptsPerProblem": 8,
+    "repeatFactor": 0.65,
+    "ascentFactor": 1,
+    "nonAscentFactor": 1.1,
+    "maxRecordFlu": 36,
+    "recoveryWarningMinDailyFlu": 20
+  },
   "restrictedGrips": {
     "_doc": "Full crimp, 2-finger pockets and monos: tracked separately for A2 protection.",
     "evidence": "coaching_practice",

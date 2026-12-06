@@ -101,11 +101,31 @@ board sends, failed rows remain `style: attempt`, and source metadata is retaine
 Optional metadata needs no schema migration and travels with JSON snapshots, backups, Gist
 sync, and the explicit climbs CSV export.
 
+### Kilter estimated finger load
+
+`engine/kilterLoad.ts` derives a separate, explicitly estimated source from imported Kilter climbs.
+It reuses the load engine's generic boulder proxy (0.4 minutes per try), mixed-grip default and
+seconds-per-FLU conversion, then applies configurable relative-grade, angle, repeat, ascent/failure
+and capped-tries factors from `thresholds.json`. Relative grade uses at least three board sends in
+the preceding 180 days; sparse history falls back to the profile board grade (or configured 6B
+cold-start) with low confidence. All records on one calendar date form one estimate day because
+the CSV's local timestamps are discarded by normalization and cannot reliably identify sessions.
+`tries_total` is retained but excluded from the formula because its scope may overlap row `tries`.
+
+The export does not measure force, grip/hold size, actual finger-contact time, time-under-tension,
+or session RPE. The estimate is coaching guidance, not measured finger force or pulley/tendon load.
+Stats displays it separately with possible same-day manual-session overlap; it is deliberately not
+added to `SessionLog.fingerLoad`, weekly logged-load totals, ACWR, caps, or injury-pattern history.
+An estimate above the configured daily warning threshold during an active restriction that pauses
+normal finger loading is surfaced on Today and Body as an inconsistency to review; it cannot change
+or loosen recovery constraints and does not diagnose injury.
+
 ## Key algorithms (one line each)
 
 - **Global load** = sRPE (0–10) × minutes (Foster 2001).
 - **Finger load (FLU)** = seconds under finger load × relative intensity × grip factor × edge factor ÷ 10;
-  climbing estimated from logged climbs (tries × 0.4 min / burns × 2.5 min, grade-relative intensity).
+  logged-session climbing estimated from climbs (tries × 0.4 min / burns × 2.5 min, grade-relative intensity);
+  imported Kilter estimates are a separate source and are not included in ACWR.
 - **ACWR** = EWMA 7 d / EWMA 28 d, λ = 2/(N+1), daily series incl. rest days; seeded by the onboarding
   "typical week"; *calibrating* for 28 days. Separate global, finger and restricted-grip channels.
 - **Finger cap** for a week = max(previous week, chronic × 7) × 1.10; restricted grips ≤ 25 % of it.
