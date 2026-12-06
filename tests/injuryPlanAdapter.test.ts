@@ -278,6 +278,24 @@ describe('injury plan adapter', () => {
     ).toBe(true);
   });
 
+  it('reapplying a load modification does not compound load or notes', () => {
+    const original = {
+      ...session('Tendon loading', ['tendon_iso_low']),
+      items: [item('tendon_iso_low', 'main', 20)],
+    };
+    const constraint = combineInjuryConstraints([
+      constraintForInjury(pulley(4))!,
+    ]);
+
+    const first = adaptSessionForInjuries(original, constraint, lib, ctx).session;
+    const second = adaptSessionForInjuries(first, constraint, lib, ctx).session;
+
+    expect(second.items[0].load.value).toBe(first.items[0].load.value);
+    expect(second.items[0].notes).toBe(first.items[0].notes);
+    expect(second.title).toBe(first.title);
+    expect(second.title.match(/\(injury adapted\)/g)).toHaveLength(1);
+  });
+
   it('two injuries use the combined most restrictive constraint', () => {
     const c1 = constraintForInjury(
       pulley(4),

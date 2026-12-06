@@ -5,9 +5,11 @@ import { Services } from '../src/app/services';
 import { derive } from '../src/app/derive';
 import { buildColdStartSeed, SUGGESTED_COLD_START } from '../src/engine/coldStart';
 import { allSessions } from '../src/engine/planOps';
+import { buildLibrary } from '../src/engine/library';
 import { analyseInjuries } from '../src/engine/injuryPatterns';
 import { addDays } from '../src/lib/dates';
 import { BENCHMARKS } from './fixtures';
+import type { InjuryEpisode, PlannedItem, PlannedSession } from '../src/data/schema';
 
 function make(iso = '2026-11-23T08:00:00Z') {
   let now = new Date(iso);
@@ -22,6 +24,34 @@ async function seeded() {
   await m.svc.updateSettings({ coldStart: buildColdStartSeed(SUGGESTED_COLD_START, '2026-11-23'), onboardingDone: true });
   for (const b of BENCHMARKS) await m.svc.saveBenchmark({ ...b, id: undefined, createdAt: undefined, updatedAt: undefined });
   return m;
+}
+
+const injury = (protocolStage = 1): Omit<InjuryEpisode, 'id' | 'createdAt' | 'updatedAt'> => ({
+  start: '2026-11-23',
+  end: null,
+  location: { region: 'finger', side: 'right', finger: 'middle', structure: 'A2' },
+  cause: 'overuse',
+  protocolId: 'pulley_strain',
+  protocolStage,
+  recoveryAccepted: true,
+  status: 'active',
+});
+
+function plannedItem(exerciseId: string, id: string, value: number): PlannedItem {
+  const ex = buildLibrary().get(exerciseId)!;
+  return {
+    id,
+    exerciseId,
+    role: 'main',
+    timer: { ...ex.timer },
+    load: { mode: ex.loadMode, value },
+    grip: ex.defaultGrip,
+    edgeMm: ex.edgeMm,
+  };
+}
+
+function containsAnyExercise(sessions: PlannedSession[], ids: string[]): boolean {
+  return sessions.some((s) => s.status === 'planned' && s.date >= '2026-11-23' && s.items.some((i) => ids.includes(i.exerciseId)));
 }
 
 describe('services end-to-end', () => {
@@ -113,6 +143,111 @@ describe('services end-to-end', () => {
     const d = derive(data, '2026-11-23');
     expect(d.global.zone).toBe('none');
     expect(d.plan).toBeUndefined();
+  });
+
+  it('adapts an existing plan in place and preserves its structure and history', async () => {
+    const { svc, repo } = await seeded();
+    const initial = await svc.generatePlan();
+    const target = allSessions(initial).find((s) => s.status === 'planned' && s.date >= '2026-11-23' && s.kind !== 'prehab')!;
+    const historicalDone = allSessions(initial).find((s) => s.id !== target.id && s.kind !== 'prehab')!;
+    const historicalPast = allSessions(initial).find((s) => s.id !== target.id && s.id !== historicalDone.id && s.kind !== 'prehab')!;
+    const done: PlannedSession = { ...historicalDone, status: 'done', logId: 'log-preserved' };
+    const past: PlannedSession = { ...historicalPast, date: '2026-11-22' };
+    const customized: PlannedSession = {
+      ...target,
+      items: [
+        plannedItem('max_hang_20_hc', 'item-hang', 25),
+        plannedItem('weighted_pullup', 'item-pull', 17.5),
+      ],
+    };
+    const original = {
+      ...initial,
+      currentBlockIndex: 1,
+      weeks: initial.weeks.map((w) => ({
+        ...w,
+        sessions: w.sessions.map((s) => s.id === target.id ? customized : s.id === done.id ? done : s.id === past.id ? past : s),
+      })),
+    };
+    await repo.save('plans', original);
+    const previousVersions = (await repo.list('planVersions')).filter((v) => v.planId === initial.id).length;
+
+    await svc.saveInjury({ id: 'injury-in-place', ...injury() });
+
+    const { data, d } = await svc.derived();
+    const current = d.plan!;
+    const currentSessions = allSessions(current);
+    const adapted = currentSessions.find((s) => s.id === target.id)!;
+    expect(current.id).toBe(initial.id);
+    expect(current.macro).toEqual(original.macro);
+    expect(current.currentBlockIndex).toBe(1);
+    expect(current.weeks.map((w) => w.id)).toEqual(original.weeks.map((w) => w.id));
+    expect(currentSessions.map((s) => s.id)).toEqual(allSessions(original).map((s) => s.id));
+    expect(adapted.items.map((i) => i.exerciseId)).not.toContain('max_hang_20_hc');
+    expect(adapted.items.find((i) => i.id === 'item-pull')?.load.value).toBe(17.5);
+    expect(currentSessions.find((s) => s.id === done.id)).toEqual(done);
+    expect(currentSessions.find((s) => s.id === past.id)).toEqual(past);
+    expect(currentSessions.find((s) => s.id === done.id)?.logId).toBe('log-preserved');
+    expect(data.planVersions.filter((v) => v.planId === initial.id)).toHaveLength(previousVersions + 1);
+    const injuryVersion = data.planVersions.find((v) => v.planId === initial.id && v.version === current.version)!;
+    expect(injuryVersion.reason.toLowerCase()).toContain('active injury adaptation');
+    expect(injuryVersion.actor).toBe('user');
+    expect(allSessions(injuryVersion.snapshot).find((s) => s.id === target.id)?.items).toEqual(adapted.items);
+  });
+
+  it('constrains plans generated after an injury is already active', async () => {
+    const { svc } = await seeded();
+    await svc.saveInjury({ id: 'injury-before-plan', ...injury() });
+
+    const plan = await svc.generatePlan();
+
+    expect(containsAnyExercise(allSessions(plan), ['max_hang_20_hc', 'limit_bouldering', 'board_power_moves'])).toBe(false);
+  });
+
+  it('does not create another PlanVersion for an injury save with no effective plan change', async () => {
+    const { svc, repo } = await seeded();
+    await svc.generatePlan();
+    const savedInjury = await svc.saveInjury({ id: 'injury-no-op', ...injury() });
+    const before = (await repo.list('planVersions')).length;
+
+    await svc.saveInjury(savedInjury);
+
+    expect(await repo.list('planVersions')).toHaveLength(before);
+  });
+
+  it('reconciles week rebuilds and next-block generation while an injury is active', async () => {
+    const { svc } = await seeded();
+    await svc.saveInjury({ id: 'injury-generation-paths', ...injury() });
+    const initial = await svc.generatePlan();
+
+    const rebuilt = await svc.rebuildWeek(initial.weeks[0].id);
+    expect(containsAnyExercise(allSessions(rebuilt), ['max_hang_20_hc', 'limit_bouldering', 'board_power_moves'])).toBe(false);
+
+    const nextBlock = await svc.startNextBlock();
+    expect(containsAnyExercise(allSessions(nextBlock), ['max_hang_20_hc', 'limit_bouldering', 'board_power_moves'])).toBe(false);
+  });
+
+  it('restores a permitted recovery exercise from its original prescription after stage relaxation', async () => {
+    const { svc } = await seeded();
+    const initial = await svc.generatePlan();
+    const target = allSessions(initial).find((s) => s.status === 'planned' && s.date >= '2026-11-23' && s.kind !== 'prehab')!;
+    const customized: PlannedSession = {
+      ...target,
+      items: [plannedItem('tendon_iso_low', 'item-iso', 30), plannedItem('weighted_pullup', 'item-pull', 17.5)],
+    };
+    await svc.savePlanEdit({
+      ...initial,
+      weeks: initial.weeks.map((w) => ({ ...w, sessions: w.sessions.map((s) => s.id === target.id ? customized : s) })),
+    }, 'Set baseline load');
+    const injuryRecord = await svc.saveInjury({ id: 'injury-stage-relaxation', ...injury() });
+    const stageOne = (await svc.derived()).d.plan!;
+    const stageOneSession = allSessions(stageOne).find((s) => s.date === target.date && s.kind === target.kind)!;
+    expect(stageOneSession.items.some((i) => i.exerciseId === 'tendon_iso_low')).toBe(false);
+
+    await svc.saveInjury({ ...injuryRecord, protocolStage: 4 });
+
+    const stageFour = (await svc.derived()).d.plan!;
+    const restored = allSessions(stageFour).find((s) => s.id === stageOneSession.id)!;
+    expect(restored.items.find((i) => i.id === 'item-iso')?.load.value).toBe(21);
   });
 });
 

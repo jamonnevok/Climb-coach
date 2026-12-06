@@ -38,7 +38,7 @@ tombstone (`deleted: true`), purged after 180 days. Units are metric.
 | `benchmarks` | id | max hang (kg added), weighted pull-up (reps → Epley 1RM), repeaters (kg removed), lock-off, front lever, board, campus, Tindeq peak / CF per hand |
 | `questionnaires` | id | 15 items, 1–5 |
 | `customExercises` | id | merged with `exercises.json` by `engine/library.ts` |
-| `plans` | id | `macro` (blocks) + `weeks` (current block only) + `currentBlockIndex` |
+| `plans` | id | `macro` (blocks) + `weeks` (current block only) + `currentBlockIndex`; future injury-adapted sessions retain their unmodified prescription in an optional session baseline |
 | `planVersions` | id | full plan snapshot + date + reason + actor on every change |
 | `sessions` | id | sets, sRPE, duration; cached `globalLoad`, `fingerLoad`, `restrictedGripLoad` |
 | `climbs` | id | grade, style, tries/burns, angle, setting, rock, grips |
@@ -93,6 +93,7 @@ with a clear message (update the app first).
 - **Finger cap** for a week = max(previous week, chronic × 7) × 1.10; restricted grips ≤ 25 % of it.
 - **Plan**: macro blocks → week templates → loads from latest benchmarks → day scheduler
   (no back-to-back high-finger days, ≥ 2 days between max sessions) → caps trim lowest-priority items.
+- **Active injury**: future planned sessions are reconciled from their stored baseline into the single current plan; stage changes recompute the effective prescription rather than adapting an already-adapted session.
 - **Adaptation**: missed → reschedule within week or drop; ≥ 2 of 5 triggers → early deload;
   readiness → lighter / rest / finger downgrade; pain traffic light → modify / stop / physio.
   All are proposals; `applyProposal` applies them only after a tap and logs a plan version.

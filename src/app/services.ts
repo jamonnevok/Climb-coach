@@ -38,7 +38,7 @@ import {
 } from '../engine/planGenerator';
 import { recordVersion, setSessionStatus, validateAll, validateWeek, allSessions } from '../engine/planOps';
 import { effectiveInjuryConstraint } from '../engine/injuryConstraints';
-import { adaptSessionForInjuries } from '../engine/injuryPlanAdapter';
+import { reconcilePlanForInjuries, type PlanInjuryReconciliation } from '../engine/injuryPlanReconciler';
 import { isHigh } from '../engine/planRules';
 import { setsByExercise, suggestProgression } from '../engine/progression';
 import { buildWeeklyReview, countFailedProgressions } from '../engine/weeklyReview';
@@ -113,149 +113,17 @@ export class Services {
     i: Draft<InjuryEpisode> | InjuryEpisode,
   ): Promise<InjuryEpisode> {
     const saved = await this.repo.save('injuries', i);
-
-    /*
-     * Rebuild from the normal generator before imposing current injury
-     * constraints. This prevents cumulative degradation: exercises removed
-     * at an early stage remain available when a later stage relaxes.
-     */
     const { data, d } = await this.derived();
-
     if (!d.plan) return saved;
 
-    const normal = generatePlan(
-      this.generatorInput(data, d, {
-        previous: d.plan,
-      }),
-    );
+    const result = this.reconcileInjuryPlan(d.plan, data, d);
+    if (!result.changed) return saved;
 
-    /*
-     * Preserve immutable history. The generator provides future baseline
-     * sessions; completed sessions and sessions before today come from the
-     * currently stored plan.
-     */
-    const historical = allSessions(d.plan).filter(
-      (session) =>
-        session.status === 'done' ||
-        session.date < d.today,
-    );
-
-    const historicalById = new Map(
-      historical.map((session) => [
-        session.id,
-        session,
-      ]),
-    );
-
-    const historicalByDateKind = new Map(
-      historical.map((session) => [
-        `${session.date}|${session.kind}`,
-        session,
-      ]),
-    );
-
-    const constraint = effectiveInjuryConstraint(
-      data.injuries,
-      d.painEvals,
-    );
-
-    const weeks = normal.weeks.map((week) => {
-      const decisions: string[] = [];
-
-      const sessions = week.sessions.map((session) => {
-        const previous =
-          historicalById.get(session.id) ??
-          historicalByDateKind.get(
-            `${session.date}|${session.kind}`,
-          );
-
-        if (previous) return previous;
-
-        if (
-          session.date < d.today ||
-          session.status !== 'planned'
-        ) {
-          return session;
-        }
-
-        const adapted = adaptSessionForInjuries(
-          session,
-          constraint,
-          d.lib,
-          d.ctx,
-        );
-
-        if (adapted.changed) {
-          const removed = adapted.decisions
-            .filter(
-              (decision) =>
-                decision.action === 'remove',
-            )
-            .map(
-              (decision) =>
-                d.lib.get(decision.exerciseId)?.name ??
-                decision.exerciseId,
-            );
-
-          if (removed.length) {
-            decisions.push(
-              `${session.date}: removed ${removed.join(', ')}.`,
-            );
-          }
-        }
-
-        return adapted.session;
-      });
-
-      return {
-        ...week,
-        sessions,
-        validated: false,
-        validatedAt: null,
-        notes: [
-          ...(week.notes ?? []),
-          ...(decisions.length
-            ? [
-                'Training adapted for active injury constraints.',
-                ...decisions,
-              ]
-            : []),
-        ],
-      };
-    });
-
-    const adaptedPlan: Plan = {
-      ...normal,
-      id: d.plan.id,
-      createdAt: d.plan.createdAt,
-      version: d.plan.version,
-      status: d.plan.status,
-      weeks,
-    };
-
-    const activeLabels = data.injuries
-      .filter(
-        (injury) =>
-          !injury.deleted &&
-          injury.status !== 'resolved',
-      )
-      .map((injury) => {
-        const location = injury.location;
-
-        if (location.region === 'finger') {
-          return `${location.side} ${location.finger} ${location.structure}`;
-        }
-
-        return `${location.side} ${location.region}`;
-      });
-
-    await this.persistPlan(
-      adaptedPlan,
-      activeLabels.length
-        ? `Training adapted for active injury: ${activeLabels.join(', ')}`
-        : 'Normal training restored after injury update',
-      'generator',
-    );
+    if (result.effectiveChanged) {
+      await this.persistPlan(result.plan, this.injuryPlanReason(result, data, d), 'user');
+    } else {
+      await this.repo.save('plans', result.plan);
+    }
 
     return saved;
   }
@@ -356,6 +224,25 @@ export class Services {
     };
   }
 
+  private reconcileInjuryPlan(plan: Plan, data: AppData, d: Derived): PlanInjuryReconciliation {
+    const constraint = effectiveInjuryConstraint(data.injuries, d.painEvals);
+    return reconcilePlanForInjuries(plan, constraint, d.today, d.lib, d.ctx);
+  }
+
+  private injuryPlanReason(result: PlanInjuryReconciliation, data: AppData, d: Derived): string {
+    const constraint = effectiveInjuryConstraint(data.injuries, d.painEvals);
+    if (!constraint) return 'Injury adaptation removed; baseline prescriptions restored.';
+
+    const counts = result.adaptations.reduce(
+      (total, adaptation) => {
+        for (const decision of adaptation.decisions) total[decision.action] += 1;
+        return total;
+      },
+      { keep: 0, modify: 0, remove: 0 },
+    );
+    return `Active injury adaptation (${constraint.injuryIds.join(', ')}): ${counts.remove} removed, ${counts.modify} modified, ${counts.keep} retained across ${result.adaptations.length} session(s).`;
+  }
+
   private async persistPlan(plan: Plan, reason: string, actor: 'user' | 'proposal' | 'generator', proposalId?: string): Promise<Plan> {
     const { plan: bumped, version } = recordVersion(plan, reason, actor, proposalId, this.today());
     await this.repo.save('planVersions', version);
@@ -380,7 +267,8 @@ export class Services {
         };
       }),
     };
-    return this.persistPlan({ ...plan, version: previous?.version ?? 0 }, reason, 'generator');
+    const reconciled = this.reconcileInjuryPlan(plan, data, d);
+    return this.persistPlan({ ...reconciled.plan, version: previous?.version ?? 0 }, reason, 'generator');
   }
 
   async insertProjectingPhase(start: ISODate, weeks: number): Promise<Plan> {
@@ -396,6 +284,7 @@ export class Services {
   }
 
   async savePlanEdit(plan: Plan, reason: string): Promise<Plan> {
+    // TODO: reapply active injury constraints after direct future plan edits.
     return this.persistPlan(plan, reason, 'user');
   }
 
@@ -441,14 +330,16 @@ export class Services {
     const keep = week.sessions.filter((s) => s.status === 'done' || s.date < d.today);
     const fresh = rebuilt.sessions.filter((s) => s.date >= d.today && !keep.some((k) => k.date === s.date && k.kind !== 'prehab' && s.kind !== 'prehab'));
     const newWeek = { ...rebuilt, id: week.id, sessions: [...keep, ...fresh].sort((a, b) => a.date.localeCompare(b.date)), validated: false, validatedAt: null };
-    return this.persistPlan({ ...plan, weeks: plan.weeks.map((w) => (w.id === week.id ? newWeek : w)) }, `Week of ${week.startDate} rebuilt (availability / outdoor days)`, 'user');
+    const updated = { ...plan, weeks: plan.weeks.map((w) => (w.id === week.id ? newWeek : w)) };
+    return this.persistPlan(this.reconcileInjuryPlan(updated, data, d).plan, `Week of ${week.startDate} rebuilt (availability / outdoor days)`, 'user');
   }
 
   async startNextBlock(): Promise<Plan> {
     const { data, d } = await this.derived();
     if (!d.plan) throw new Error('No plan');
     const next = advanceBlock(d.plan, this.generatorInput(data, d));
-    return this.persistPlan({ ...next, version: d.plan.version }, `Next block started: ${next.macro[next.currentBlockIndex]?.kind ?? ''}`, 'generator');
+    const reconciled = this.reconcileInjuryPlan(next, data, d);
+    return this.persistPlan({ ...reconciled.plan, version: d.plan.version }, `Next block started: ${next.macro[next.currentBlockIndex]?.kind ?? ''}`, 'generator');
   }
 
   /** Change training mode; leaving newborn / low-capacity goes through the return ramp. */
@@ -499,6 +390,7 @@ export class Services {
           await this.generatePlan(res.reason);
         }
       } else if (res.plan !== d.plan) {
+        // TODO: reconcile direct proposal edits against active injury constraints.
         const saved = await this.persistPlan(res.plan, res.reason, 'proposal', p.id);
         planId = saved.id;
       }

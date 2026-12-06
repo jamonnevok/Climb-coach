@@ -48,6 +48,21 @@ export function refreshSession(s: PlannedSession, lib: Library, ctx: LoadContext
   return { ...next, estFingerLoad: estimatePlannedSession(next, ctx).fingerLoad };
 }
 
+function editSessionItems(
+  session: PlannedSession,
+  edit: (items: PlannedItem[]) => PlannedItem[],
+): PlannedSession {
+  if (!session.injuryBaseline) return { ...session, items: edit(session.items) };
+  return {
+    ...session,
+    items: edit(session.items),
+    injuryBaseline: {
+      ...session.injuryBaseline,
+      items: edit(session.injuryBaseline.items),
+    },
+  };
+}
+
 export function violationsFor(plan: Plan): RuleViolation[] {
   return checkRules(allSessions(plan), { unavailableDates: plan.weeks.flatMap((w) => w.unavailableDays) });
 }
@@ -73,21 +88,43 @@ export function setSessionStatus(plan: Plan, sessionId: string, status: PlannedS
 }
 
 export function swapExercise(plan: Plan, sessionId: string, itemId: string, ex: ExerciseDef, lib: Library, ctx: LoadContext): OpResult {
+  const replacement: PlannedItem = {
+    id: newId(),
+    exerciseId: ex.id,
+    role: 'main',
+    timer: { ...ex.timer },
+    load: { mode: ex.loadMode, value: null },
+    grip: ex.defaultGrip,
+    edgeMm: ex.edgeMm,
+    notes: 'Swapped — set the load.',
+  };
   const next = mapSessions(plan, (s) => {
     if (s.id !== sessionId) return s;
-    const items = s.items.map((i): PlannedItem =>
-      i.id === itemId
-        ? { id: newId(), exerciseId: ex.id, role: i.role, timer: { ...ex.timer }, load: { mode: ex.loadMode, value: null }, grip: ex.defaultGrip, edgeMm: ex.edgeMm, notes: 'Swapped — set the load.' }
-        : i,
+    const updated = editSessionItems(s, (items) =>
+      items.map((item): PlannedItem =>
+        item.id === itemId ? { ...replacement, role: item.role } : item,
+      ),
     );
-    return refreshSession({ ...s, items }, lib, ctx);
+    return refreshSession(updated, lib, ctx);
   });
   return { plan: invalidateWeekOf(next, sessionId), violations: violationsFor(next) };
 }
 
 export function updateItem(plan: Plan, sessionId: string, itemId: string, patch: Partial<Omit<PlannedItem, 'id'>>, lib: Library, ctx: LoadContext): OpResult {
   const next = mapSessions(plan, (s) =>
-    s.id === sessionId ? refreshSession({ ...s, items: s.items.map((i) => (i.id === itemId ? { ...i, ...patch, timer: { ...i.timer, ...(patch.timer ?? {}) } } : i)) }, lib, ctx) : s,
+    s.id === sessionId
+      ? refreshSession(
+          editSessionItems(s, (items) =>
+            items.map((item) =>
+              item.id === itemId
+                ? { ...item, ...patch, timer: { ...item.timer, ...(patch.timer ?? {}) } }
+                : item,
+            ),
+          ),
+          lib,
+          ctx,
+        )
+      : s,
   );
   return { plan: invalidateWeekOf(next, sessionId), violations: violationsFor(next) };
 }
@@ -95,17 +132,24 @@ export function updateItem(plan: Plan, sessionId: string, itemId: string, patch:
 export function addItem(plan: Plan, sessionId: string, ex: ExerciseDef, lib: Library, ctx: LoadContext): OpResult {
   const next = mapSessions(plan, (s) => {
     if (s.id !== sessionId) return s;
-    const cdIdx = s.items.findIndex((i) => i.role === 'cooldown');
     const item: PlannedItem = { id: newId(), exerciseId: ex.id, role: 'main', timer: { ...ex.timer }, load: { mode: ex.loadMode, value: null }, grip: ex.defaultGrip, edgeMm: ex.edgeMm };
-    const items = [...s.items];
-    items.splice(cdIdx >= 0 ? cdIdx : items.length, 0, item);
-    return refreshSession({ ...s, items }, lib, ctx);
+    const updated = editSessionItems(s, (items) => {
+      const nextItems = [...items];
+      const cdIdx = nextItems.findIndex((existing) => existing.role === 'cooldown');
+      nextItems.splice(cdIdx >= 0 ? cdIdx : nextItems.length, 0, item);
+      return nextItems;
+    });
+    return refreshSession(updated, lib, ctx);
   });
   return { plan: invalidateWeekOf(next, sessionId), violations: violationsFor(next) };
 }
 
 export function removeItem(plan: Plan, sessionId: string, itemId: string, lib: Library, ctx: LoadContext): OpResult {
-  const next = mapSessions(plan, (s) => (s.id === sessionId ? refreshSession({ ...s, items: s.items.filter((i) => i.id !== itemId) }, lib, ctx) : s));
+  const next = mapSessions(plan, (s) =>
+    s.id === sessionId
+      ? refreshSession(editSessionItems(s, (items) => items.filter((item) => item.id !== itemId)), lib, ctx)
+      : s,
+  );
   return { plan: invalidateWeekOf(next, sessionId), violations: violationsFor(next) };
 }
 

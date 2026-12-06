@@ -344,6 +344,8 @@ export interface PlannedSession {
   estFingerLoad: number;
   location: 'home' | 'gym' | 'outdoor';
   items: PlannedItem[];
+  /** Unadapted source prescription retained so active injury effects can be recomputed. */
+  injuryBaseline?: { title: string; items: PlannedItem[] };
   status: PlannedStatus;
   movedFrom?: ISODate;
   logId?: string;

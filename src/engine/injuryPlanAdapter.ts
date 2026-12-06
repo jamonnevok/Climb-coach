@@ -69,6 +69,14 @@ function itemGrip(
   return item.grip ?? ex.defaultGrip;
 }
 
+function copyItems(items: PlannedItem[]): PlannedItem[] {
+  return items.map((item) => ({
+    ...item,
+    timer: { ...item.timer },
+    load: { ...item.load },
+  }));
+}
+
 function decisionFor(
   item: PlannedItem,
   ex: ExerciseDef,
@@ -224,10 +232,7 @@ export function adaptSessionForInjuries(
   lib: Library,
   ctx: LoadContext,
 ): InjurySessionAdaptation {
-  if (
-    !constraint ||
-    session.status !== 'planned'
-  ) {
+  if (session.status !== 'planned') {
     return {
       session,
       changed: false,
@@ -236,10 +241,46 @@ export function adaptSessionForInjuries(
     };
   }
 
+  if (!constraint) {
+    if (!session.injuryBaseline) {
+      return {
+        session,
+        changed: false,
+        decisions: [],
+        reasons: [],
+      };
+    }
+    const { injuryBaseline, ...rest } = session;
+    const restored = refreshSession(
+      {
+        ...rest,
+        title: injuryBaseline.title,
+        items: copyItems(injuryBaseline.items),
+      },
+      lib,
+      ctx,
+    );
+    return {
+      session: restored,
+      changed: true,
+      decisions: [],
+      reasons: [],
+    };
+  }
+
+  const baseline = session.injuryBaseline ?? {
+    title: session.title,
+    items: copyItems(session.items),
+  };
+  const source: PlannedSession = {
+    ...session,
+    title: baseline.title,
+    items: copyItems(baseline.items),
+  };
   const decisions: InjuryItemDecision[] = [];
   const items: PlannedItem[] = [];
 
-  for (const item of session.items) {
+  for (const item of source.items) {
     const ex = lib.get(item.exerciseId);
 
     if (!ex) {
@@ -276,7 +317,13 @@ export function adaptSessionForInjuries(
 
   if (!changed) {
     return {
-      session,
+      session: {
+        ...source,
+        injuryBaseline: {
+          title: baseline.title,
+          items: copyItems(baseline.items),
+        },
+      },
       changed: false,
       decisions,
       reasons: constraint.reasons,
@@ -285,13 +332,17 @@ export function adaptSessionForInjuries(
 
   const refreshed = refreshSession(
     {
-      ...session,
-      title: session.title.includes(
+      ...source,
+      title: source.title.includes(
         '(injury adapted)',
       )
-        ? session.title
-        : `${session.title} (injury adapted)`,
+        ? source.title
+        : `${source.title} (injury adapted)`,
       items,
+      injuryBaseline: {
+        title: baseline.title,
+        items: copyItems(baseline.items),
+      },
     },
     lib,
     ctx,
