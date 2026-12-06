@@ -135,6 +135,7 @@ or loosen recovery constraints and does not diagnose injury.
 - **Adaptation**: missed → reschedule within week or drop; ≥ 2 of 5 triggers → early deload;
   readiness → lighter / rest / finger downgrade; pain traffic light → modify / stop / physio.
   All are proposals; `applyProposal` applies them only after a tap and logs a plan version.
+- **Progression philosophy**: Climb Coach optimizes for sustainable consistency. Progressive overload is proposed only when the current prescription is demonstrably well tolerated and easier than intended. It requires completed work below target RPE, enough exposures for the exercise stress level, no pain/injury/readiness/load/deload block, and explicit user approval. Repeating the same productive prescription is a valid outcome; accepted progression and explicit Keep decisions survive refresh and appropriate plan rebuild behavior.
 
 ## Testing
 

@@ -55,7 +55,7 @@ function containsAnyExercise(sessions: PlannedSession[], ids: string[]): boolean
 }
 
 describe('services end-to-end', () => {
-  it('boot -> generate -> validate -> guided log marks done and proposes progression', async () => {
+  it('boot -> generate -> validate -> target-matched work stays and comfortable repeated work can progress', async () => {
     const { svc, setNow } = await seeded();
     const plan = await svc.generatePlan();
     expect(plan.version).toBe(1);
@@ -75,12 +75,61 @@ describe('services end-to-end', () => {
     expect(log.fingerLoad > 0).toBe(true);
     ({ d } = await svc.derived());
     expect(allSessions(d.plan!).find((s) => s.id === tue.id)!.status).toBe('done');
+    expect(d.pending.filter((p) => p.kind === 'progression')).toHaveLength(0);
+
+    const thu = allSessions(d.plan!).find((s) => s.date > '2026-11-24' && s.items.some((i) => i.exerciseId === 'max_hang_20_hc'))!;
+    const thuMh = thu.items.find((i) => i.exerciseId === 'max_hang_20_hc')!;
+    setNow('2026-11-26T19:00:00Z');
+    await svc.saveSession({
+      date: '2026-11-26', startedAt: null, kind: 'training', plannedSessionId: thu.id, durationMin: 85, sessionRPE: 6, location: 'gym', source: 'guided',
+      globalLoad: 0, fingerLoad: 0, restrictedGripLoad: 0,
+      sets: [0, 1, 2].map((i) => ({ id: `t${i}`, exerciseId: 'max_hang_20_hc', setIndex: i, completed: true, reps: 1, workS: 10, load: { ...thuMh.load }, rpe: 6, at: '2026-11-26T18:30:00Z' })),
+    });
+    ({ d } = await svc.derived());
     const prog = d.pending.filter((p) => p.kind === 'progression');
     expect(prog).toHaveLength(1);
     await svc.acceptProposal(prog[0].id);
     ({ d } = await svc.derived());
-    const nextMh = allSessions(d.plan!).filter((s) => s.date > '2026-11-24').flatMap((s) => s.items).find((i) => i.exerciseId === 'max_hang_20_hc')!;
+    const nextMhSession = allSessions(d.plan!).find((s) => s.status === 'planned' && s.date > thu.date && s.items.some((i) => i.exerciseId === 'max_hang_20_hc'))!;
+    const nextMh = nextMhSession.items.find((i) => i.exerciseId === 'max_hang_20_hc')!;
     expect(nextMh.load.value).toBe(prog[0].payload.value as number);
+    await svc.generatePlan('Accepted progression regeneration');
+    ({ d } = await svc.derived());
+    const regeneratedMh = allSessions(d.plan!).find((s) => s.status === 'planned' && s.date > thu.date && s.items.some((i) => i.exerciseId === 'max_hang_20_hc'))!.items.find((i) => i.exerciseId === 'max_hang_20_hc')!;
+    expect(regeneratedMh.load.value).toBe(prog[0].payload.value as number);
+  });
+
+  it('rejecting a progression keeps the prescription through refresh and regeneration', async () => {
+    const { svc, setNow } = await seeded();
+    await svc.generatePlan();
+    await svc.validateAllWeeks();
+    let { d } = await svc.derived();
+    const tue = allSessions(d.plan!).find((s) => s.date === '2026-11-24' && s.kind === 'training')!;
+    const mh = tue.items.find((i) => i.exerciseId === 'max_hang_20_hc')!;
+    setNow('2026-11-24T19:00:00Z');
+    await svc.saveSession({
+      date: '2026-11-24', startedAt: null, kind: 'training', plannedSessionId: tue.id, durationMin: 85, sessionRPE: 6, location: 'gym', source: 'guided',
+      globalLoad: 0, fingerLoad: 0, restrictedGripLoad: 0,
+      sets: [0, 1].map((i) => ({ id: `k${i}`, exerciseId: 'max_hang_20_hc', setIndex: i, completed: true, reps: 1, workS: 10, load: { ...mh.load }, rpe: 6, at: '2026-11-24T18:30:00Z' })),
+    });
+    const thu = allSessions((await svc.derived()).d.plan!).find((s) => s.date > '2026-11-24' && s.items.some((i) => i.exerciseId === 'max_hang_20_hc'))!;
+    const thuMh = thu.items.find((i) => i.exerciseId === 'max_hang_20_hc')!;
+    setNow('2026-11-26T19:00:00Z');
+    await svc.saveSession({
+      date: '2026-11-26', startedAt: null, kind: 'training', plannedSessionId: thu.id, durationMin: 85, sessionRPE: 6, location: 'gym', source: 'guided',
+      globalLoad: 0, fingerLoad: 0, restrictedGripLoad: 0,
+      sets: [0, 1].map((i) => ({ id: `k2${i}`, exerciseId: 'max_hang_20_hc', setIndex: i, completed: true, reps: 1, workS: 10, load: { ...thuMh.load }, rpe: 6, at: '2026-11-26T18:30:00Z' })),
+    });
+    ({ d } = await svc.derived());
+    const proposal = d.pending.find((p) => p.kind === 'progression');
+    expect(proposal).toBeTruthy();
+    const before = proposal!.payload.currentValue as number;
+    await svc.rejectProposal(proposal!.id);
+    await svc.refreshProposals();
+    await svc.generatePlan('Keep prescription');
+    ({ d } = await svc.derived());
+    const after = allSessions(d.plan!).find((s) => s.status === 'planned' && s.date > thu.date && s.items.some((i) => i.exerciseId === 'max_hang_20_hc'))!.items.find((i) => i.exerciseId === 'max_hang_20_hc')!.load.value;
+    expect(after).toBe(before);
   });
 
   it('missed session -> proposal; rejecting it prevents re-proposal', async () => {

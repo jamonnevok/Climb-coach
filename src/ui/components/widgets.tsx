@@ -62,6 +62,14 @@ export function ProposalCard({ p }: { p: Proposal }) {
       <div className="flex gap-2">
         <Button
           className="flex-1"
+          tone={p.kind === 'progression' ? 'ghost' : 'primary'}
+          onClick={() => void run(() => svc.rejectProposal(p.id), p.kind === 'progression' ? 'Kept current load' : 'Dismissed')}
+        >
+          {p.kind === 'progression' ? 'Keep current load' : 'Reject'}
+        </Button>
+        <Button
+          className="flex-1"
+          tone={p.kind === 'progression' ? 'primary' : 'primary'}
           onClick={() =>
             void run(
               () => svc.acceptProposal(p.id, editing ? (p.kind === 'progression' ? { value: Number(edit) } : { toDate: edit }) : undefined),
@@ -69,16 +77,15 @@ export function ProposalCard({ p }: { p: Proposal }) {
             )
           }
         >
-          {seePhysio ? 'Acknowledge & adjust' : editing ? 'Apply edit' : 'Accept'}
+          {p.kind === 'progression'
+            ? 'Progress slightly'
+            : seePhysio ? 'Acknowledge & adjust' : editing ? 'Apply edit' : 'Accept'}
         </Button>
         {editableValue !== null && !editing && (
           <Button tone="ghost" onClick={() => setEditing(true)}>
             Edit
           </Button>
         )}
-        <Button tone="ghost" onClick={() => void run(() => svc.rejectProposal(p.id), 'Dismissed')}>
-          Reject
-        </Button>
       </div>
     </Card>
   );

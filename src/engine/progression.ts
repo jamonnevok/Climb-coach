@@ -1,8 +1,8 @@
 /**
- * AUTO-PROGRESSION (proposal only).
- *  - all sets completed and mean RPE <= rpeProgressMax (8)  -> increase one step
- *  - completed, mean RPE <= rpeHoldMax (9)                  -> hold
- *  - a set failed (or RPE 10)                               -> hold; 2nd consecutive failure -> reduce failReducePct (5 %)
+ * CONSISTENCY-FIRST PROGRESSION (proposal only).
+ *  - successful, target-matched work -> hold
+ *  - comfortably easy work across enough exposures -> offer one bounded step
+ *  - completed but hard/incomplete/failed -> hold or conservative regression
  * Finger loads: step = 2.5 % BW, and never more than maxFingerIncreasePctBWPerWeek per week.
  * Finger progression is BLOCKED when finger status is low or recent finger pain > 2/10.
  * "removed_kg" (assisted) progresses by REMOVING LESS assistance.
@@ -25,6 +25,15 @@ export interface ProgressionInput {
   increaseThisWeekKg?: number;
   fingerStatusLow?: boolean;
   recentFingerPainMax?: number;
+  /** Target set or item RPE; when absent, rpeProgressMax is the conservative fallback. */
+  targetRpe?: number;
+  /** One array of sets per tolerated exposure. The current session may be included. */
+  exposures?: SetLog[][];
+  activeRelevantInjury?: boolean;
+  readinessPoor?: boolean;
+  isDeload?: boolean;
+  recentLoadCapExceeded?: boolean;
+  highStress?: boolean;
 }
 
 export interface ProgressionSuggestion {
@@ -70,6 +79,18 @@ export function suggestProgression(input: ProgressionInput, r: Rules = defaultRu
     return { action: 'hold', newValue: current.value, failed: true, reason: 'A set was not completed: hold the load and retry.' };
   }
 
+  if (input.isDeload) {
+    return { action: 'hold', newValue: current.value, failed: false, reason: 'Deload week: lower effort is intentional, so progression is held.' };
+  }
+  if (input.activeRelevantInjury) {
+    return { action: 'hold', newValue: current.value, failed: false, reason: 'Active relevant injury: no normal progression is offered.' };
+  }
+  if (input.readinessPoor) {
+    return { action: 'hold', newValue: current.value, failed: false, reason: 'Recovery is low today: progression is held.' };
+  }
+  if (input.recentLoadCapExceeded) {
+    return { action: 'hold', newValue: current.value, failed: false, reason: 'Recent load or spacing limits are elevated: progression is held.' };
+  }
   if (isFinger(ex)) {
     if (input.fingerStatusLow) return { action: 'hold', newValue: current.value, failed: false, reason: 'Finger status low: no finger progression.' };
     if ((input.recentFingerPainMax ?? 0) > r.pain.continueMax) {
@@ -79,7 +100,35 @@ export function suggestProgression(input: ProgressionInput, r: Rules = defaultRu
 
   if (meanRpe === null) return { action: 'hold', newValue: current.value, failed: false, reason: 'No RPE logged: hold (log RPE to enable progression).' };
   if (meanRpe > p.rpeHoldMax) return { action: 'hold', newValue: current.value, failed: false, reason: `Mean RPE ${meanRpe.toFixed(1)}: hold.` };
-  if (meanRpe > p.rpeProgressMax) return { action: 'hold', newValue: current.value, failed: false, reason: `Mean RPE ${meanRpe.toFixed(1)}: hold until ≤ ${p.rpeProgressMax}.` };
+  const targetRpe = input.targetRpe ?? p.rpeProgressMax;
+  if (meanRpe >= targetRpe) {
+    return { action: 'hold', newValue: current.value, failed: false, reason: `Today's effort matched the target (RPE ${meanRpe.toFixed(1)}). Keep the current prescription.` };
+  }
+
+  const belowTarget = targetRpe - meanRpe;
+  if (belowTarget < p.rpeBelowTargetMinimum) {
+    return { action: 'hold', newValue: current.value, failed: false, reason: `Effort was only ${belowTarget.toFixed(1)} RPE below target: keep the current prescription.` };
+  }
+
+  const exposures = input.exposures?.length ? input.exposures : [lastSets];
+  const comfortableExposures = exposures.filter((sets) => {
+    if (!sets.length || sets.some((s) => !s.completed)) return false;
+    const rpes = sets.map((s) => s.rpe).filter((x): x is number => typeof x === 'number');
+    if (!rpes.length) return false;
+    const mean = rpes.reduce((a, b) => a + b, 0) / rpes.length;
+    return mean <= targetRpe - p.rpeBelowTargetMinimum;
+  }).length;
+  const required = input.highStress
+    ? p.highStressComfortableExposures
+    : p.comfortableExposures;
+  if (comfortableExposures < required) {
+    return {
+      action: 'hold',
+      newValue: current.value,
+      failed: false,
+      reason: `Comfortable exposure ${comfortableExposures}/${required}: keep the current prescription until more evidence is available.`,
+    };
+  }
 
   let inc = pctStep ?? step;
   if (isFinger(ex) && current.mode !== 'percent_bw') {
@@ -90,8 +139,19 @@ export function suggestProgression(input: ProgressionInput, r: Rules = defaultRu
   }
   let nv = current.value + dir * inc;
   if (current.mode === 'removed_kg') nv = Math.max(0, nv);
+  if (current.mode === 'added_kg' && nv > p.maxAddedKg) nv = p.maxAddedKg;
+  if (current.mode === 'target_force_kg' && nv > p.maxTargetForceKg) nv = p.maxTargetForceKg;
+  if (current.mode === 'percent_bw' && nv > p.maxPercentBw) nv = p.maxPercentBw;
   nv = Math.round(nv * 10) / 10;
-  return { action: 'increase', newValue: nv, failed: false, reason: `All sets done at mean RPE ${meanRpe.toFixed(1)} ≤ ${p.rpeProgressMax}: ${dir > 0 ? '+' : '−'}${inc}${current.mode === 'percent_bw' ? ' % BW' : ' kg'}.` };
+  if (nv === current.value) {
+    return { action: 'hold', newValue: current.value, failed: false, reason: 'Progression bound reached: keep the current prescription.' };
+  }
+  return {
+    action: 'increase',
+    newValue: nv,
+    failed: false,
+    reason: `Recent work was completed comfortably below target effort (${comfortableExposures}/${required} exposures). A small progression is available; keeping the current load is also valid.`,
+  };
 }
 
 /** Group a session's sets by exercise. */

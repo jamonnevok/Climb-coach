@@ -246,7 +246,17 @@ export class Services {
       const ex = d.lib.get(exId);
       const item = future.flatMap((s) => s.items).find((i) => i.exerciseId === exId && i.load.value !== null);
       if (!ex || !item) continue;
+      const futureSession = future.find((s) => s.items.some((i) => i.exerciseId === exId));
+      const week = futureSession
+        ? d.plan.weeks.find((w) => w.sessions.some((s) => s.id === futureSession.id))
+        : undefined;
       const prev = prevLogs.find((s) => s.sets.some((x) => x.exerciseId === exId));
+      const exposureLogs = [...prevLogs, log]
+        .filter((s) => s.sets.some((x) => x.exerciseId === exId))
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .slice(0, 8)
+        .map((s) => s.sets.filter((x) => x.exerciseId === exId));
+      const activeRelevantInjury = ex.category === 'finger' && data.injuries.some((injury) => !injury.deleted && injury.status === 'active');
       const sug = suggestProgression({
         exercise: ex,
         lastSets: sets,
@@ -255,11 +265,20 @@ export class Services {
         current: item.load,
         fingerStatusLow: d.readinessToday.fingerLow,
         recentFingerPainMax: d.fingerPainRecent,
+        targetRpe: item.rpeTarget,
+        exposures: exposureLogs,
+        activeRelevantInjury,
+        readinessPoor: d.readinessToday.advice === 'rest' || d.readinessToday.advice === 'lighter',
+        isDeload: !!week?.isDeload,
+        recentLoadCapExceeded: d.finger.rawZone === 'orange' || d.finger.rawZone === 'red' || d.global.rawZone === 'orange' || d.global.rawZone === 'red' || d.wow.fingerFlag,
+        highStress: ex.category === 'finger' || ex.category === 'power',
       });
       if ((sug.action !== 'increase' && sug.action !== 'decrease') || sug.newValue === null) continue;
-      const key = `progression:${log.id}:${exId}`;
-      const p = makeProposal('progression', `${ex.name}: ${item.load.value} → ${sug.newValue} kg`, sug.reason, ['progression'],
-        { key, exerciseId: exId, mode: item.load.mode, value: sug.newValue, fromDate: addDays(log.date, 1) }, addDays(log.date, 7));
+      const key = `progression:${exId}:${week?.startDate ?? startOfWeek(log.date)}`;
+      const prior = await this.repo.list('proposals');
+      if (prior.some((p) => (p.payload as { key?: string }).key === key)) continue;
+      const p = makeProposal('progression', `${sug.action === 'decrease' ? 'Conservative adjustment' : 'Progress available'} · ${ex.name}`, sug.reason, ['progression'],
+        { key, exerciseId: exId, mode: item.load.mode, value: sug.newValue, currentValue: item.load.value, fromDate: addDays(log.date, 1) }, addDays(log.date, 7));
       await this.repo.save('proposals', p);
     }
   }
@@ -325,7 +344,30 @@ export class Services {
       }),
     };
     const reconciled = this.reconcileInjuryPlan(plan, data, d);
-    return this.persistPlan({ ...reconciled.plan, version: previous?.version ?? 0 }, reason, 'generator');
+    let preserved = reconciled.plan;
+    for (const proposal of data.proposals.filter((p) => p.status === 'accepted' && p.kind === 'progression')) {
+      preserved = applyProposal(preserved, { ...proposal, payload: { ...proposal.payload, fromDate: d.today } }, d.lib, d.ctx).plan;
+    }
+    for (const proposal of data.proposals.filter((p) => p.status === 'rejected' && p.kind === 'progression')) {
+      const pl = proposal.payload as { exerciseId?: string; mode?: string; currentValue?: number };
+      if (!pl.exerciseId || pl.currentValue === undefined) continue;
+      const keepValue: number | null = pl.currentValue;
+      preserved = {
+        ...preserved,
+        weeks: preserved.weeks.map((week) => ({
+          ...week,
+          sessions: week.sessions.map((session) => ({
+            ...session,
+            items: session.items.map((item) =>
+              item.exerciseId === pl.exerciseId && item.load.mode === pl.mode && session.date >= d.today
+                ? { ...item, load: { ...item.load, value: keepValue } }
+                : item,
+            ),
+          })),
+        })),
+      };
+    }
+    return this.persistPlan({ ...preserved, version: previous?.version ?? 0 }, reason, 'generator');
   }
 
   async insertProjectingPhase(start: ISODate, weeks: number): Promise<Plan> {
@@ -386,7 +428,19 @@ export class Services {
     });
     const keep = week.sessions.filter((s) => s.status === 'done' || s.date < d.today);
     const fresh = rebuilt.sessions.filter((s) => s.date >= d.today && !keep.some((k) => k.date === s.date && k.kind !== 'prehab' && s.kind !== 'prehab'));
-    const newWeek = { ...rebuilt, id: week.id, sessions: [...keep, ...fresh].sort((a, b) => a.date.localeCompare(b.date)), validated: false, validatedAt: null };
+    const existingFuture = new Map(
+      week.sessions
+        .filter((s) => s.status === 'planned' && s.date >= d.today)
+        .flatMap((s) => s.items.map((i) => [`${s.date}:${s.kind}:${i.exerciseId}:${i.load.mode}`, i.load.value] as const)),
+    );
+    const preservedFresh = fresh.map((s) => ({
+      ...s,
+      items: s.items.map((i) => {
+        const value = existingFuture.get(`${s.date}:${s.kind}:${i.exerciseId}:${i.load.mode}`);
+        return value === undefined ? i : { ...i, load: { ...i.load, value } };
+      }),
+    }));
+    const newWeek = { ...rebuilt, id: week.id, sessions: [...keep, ...preservedFresh].sort((a, b) => a.date.localeCompare(b.date)), validated: false, validatedAt: null };
     const updated = { ...plan, weeks: plan.weeks.map((w) => (w.id === week.id ? newWeek : w)) };
     return this.persistPlan(this.reconcileInjuryPlan(updated, data, d).plan, `Week of ${week.startDate} rebuilt (availability / outdoor days)`, 'user');
   }

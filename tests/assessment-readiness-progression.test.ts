@@ -95,10 +95,18 @@ describe('progression', () => {
   const mh = lib.get('max_hang_20_hc')!;
   const base = { exercise: mh, previousFailed: false, bodyMassKg: 74, current: { mode: 'added_kg' as const, value: 10 } };
 
-  it('+2.5 % BW (1.85 -> 2 kg) when all sets done at RPE ≤ 8', () => {
-    const s = suggestProgression({ ...base, lastSets: [set({}), set({ rpe: 8 })] });
-    expect(s.action).toBe('increase');
-    expect(s.newValue).toBe(12);
+  it('holds at target RPE even after successful repeated max-hang sessions', () => {
+    const target = suggestProgression({ ...base, lastSets: [set({ rpe: 8 })], targetRpe: 8, highStress: true, exposures: [[set({ rpe: 8 })], [set({ rpe: 8 })]] });
+    expect(target.action).toBe('hold');
+  });
+  it('offers a small finger step only after two comfortably easy exposures', () => {
+    const easy = suggestProgression({ ...base, lastSets: [set({ rpe: 7 })], targetRpe: 8, highStress: true, exposures: [[set({ rpe: 6 })], [set({ rpe: 7 })]] });
+    expect(easy.action).toBe('increase');
+    expect(easy.newValue).toBe(12);
+  });
+  it('does not react to a single easy high-stress day', () => {
+    const easy = suggestProgression({ ...base, lastSets: [set({ rpe: 6 })], targetRpe: 8, highStress: true, exposures: [[set({ rpe: 6 })]] });
+    expect(easy.action).toBe('hold');
   });
   it('holds at RPE 9, holds after one failure, reduces after two', () => {
     expect(suggestProgression({ ...base, lastSets: [set({ rpe: 9 })] }).action).toBe('hold');
@@ -113,6 +121,13 @@ describe('progression', () => {
     expect(suggestProgression({ ...base, lastSets: [set({})], recentFingerPainMax: 3 }).action).toBe('hold');
     const capped = suggestProgression({ ...base, lastSets: [set({})], increaseThisWeekKg: 1 });
     expect(capped.newValue).toBe(11); // cap 2 kg/week, 1 already used
+  });
+  it('blocks easy progression for pain, injury, poor readiness, load, and deload', () => {
+    const easy = [[set({ rpe: 6 })], [set({ rpe: 6 })]];
+    expect(suggestProgression({ ...base, lastSets: [set({ rpe: 6 })], targetRpe: 8, highStress: true, exposures: easy, activeRelevantInjury: true }).action).toBe('hold');
+    expect(suggestProgression({ ...base, lastSets: [set({ rpe: 6 })], targetRpe: 8, highStress: true, exposures: easy, readinessPoor: true }).action).toBe('hold');
+    expect(suggestProgression({ ...base, lastSets: [set({ rpe: 6 })], targetRpe: 8, highStress: true, exposures: easy, recentLoadCapExceeded: true }).action).toBe('hold');
+    expect(suggestProgression({ ...base, lastSets: [set({ rpe: 6 })], targetRpe: 8, highStress: true, exposures: easy, isDeload: true }).action).toBe('hold');
   });
   it('assisted work progresses by removing less assistance', () => {
     const rep = lib.get('repeaters_7_3')!;

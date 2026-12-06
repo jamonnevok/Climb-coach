@@ -267,11 +267,19 @@ function mapPlanSessions(plan: Plan, f: (s: PlannedSession) => PlannedSession): 
   return { ...plan, updatedAt: nowISO(), weeks: plan.weeks.map((w) => ({ ...w, sessions: w.sessions.map(f) })) };
 }
 
-function applyProgression(plan: Plan, c: ProgressionChange): Plan {
+function applyProgression(plan: Plan, c: ProgressionChange, _lib: Library, r: Rules): Plan {
   return mapPlanSessions(plan, (s) =>
     s.status !== 'planned' || s.date < c.fromDate
       ? s
-      : { ...s, items: s.items.map((i) => (i.exerciseId === c.exerciseId && i.load.mode === c.mode ? { ...i, load: { mode: c.mode, value: c.value }, notes: undefined } : i)) },
+      : { ...s, items: s.items.map((i) => {
+          if (i.exerciseId !== c.exerciseId || i.load.mode !== c.mode) return i;
+          let value = c.value;
+          if (c.mode === 'added_kg') value = Math.min(value, r.progression.maxAddedKg);
+          if (c.mode === 'target_force_kg') value = Math.min(value, r.progression.maxTargetForceKg);
+          if (c.mode === 'percent_bw') value = Math.min(value, r.progression.maxPercentBw);
+          if (c.mode === 'removed_kg') value = Math.max(0, value);
+          return { ...i, load: { mode: c.mode, value }, notes: undefined };
+        }) },
   );
 }
 
@@ -330,13 +338,13 @@ export function applyProposal(plan: Plan, p: Proposal | ProposalDraft, lib: Libr
     }
     case 'progression': {
       const c = pl as unknown as ProgressionChange;
-      return { plan: applyProgression(plan, { ...c, type: 'progression' }), reason: `Progression: ${p.reason}` };
+      return { plan: applyProgression(plan, { ...c, type: 'progression' }, lib, r), reason: `Progression: ${p.reason}` };
     }
     case 'weekly_adjustment': {
       let next = plan;
       let patch: ApplyResult['settingsPatch'];
       for (const c of (pl.changes as WeeklyChange[]) ?? []) {
-        if (c.type === 'progression') next = applyProgression(next, c);
+        if (c.type === 'progression') next = applyProgression(next, c, lib, r);
         else if (c.type === 'scale_finger_volume') {
           next = {
             ...next,

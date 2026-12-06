@@ -12,7 +12,7 @@
 | Climbing exposure | Boulder try ≈ 0.4 min on holds, route burn ≈ 2.5 min; fallback 12–15 % of session time. |
 | Norms | Indicative grade-based norms (max hang % BW, pull-up, lock-off, front lever, repeaters) — coaching heuristics, used for 50 % of the weakness score only. |
 | Board vs outdoor | A gap > 1 sub-grade between Kilter and outdoor boulder grades counts as a technique / transfer weakness *to confirm*. |
-| Progression | +2.5 % BW (rounded to 0.5 kg) if all sets done at mean RPE ≤ 8; max +2.5 % BW per week on finger loads; −5 % after two failed sessions. |
+| Progression | Optional, conservative and user-approved. Work completed approximately 1 RPE below target is evidence of comfortable tolerance, with two exposures required for high-stress finger/power work and configurable single-exposure evidence for lower-risk work. Target-matched RPE is held. Maximum bounded steps and safety blocks apply; −5 % after two failed sessions. |
 | Readiness | Weighted 1–5 check-in + sleep vs personal baseline (median of 28 days, default 7.5 h); newborn mode halves sleep weight and lowers thresholds. |
 | Pain rules | Adapted from the pain-monitoring model for Achilles tendinopathy (Silbernagel 2007) — an extrapolation to fingers. |
 | Tendon isometrics | Low-intensity long isometrics labelled **experimental** (rationale from engineered-ligament research, Baar 2017). |

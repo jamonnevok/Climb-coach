@@ -5,11 +5,10 @@
  */
 import { rules as defaultRules, type Rules } from '../config';
 import { addDays, startOfWeek, type ISODate } from '../lib/dates';
-import type { BenchmarkResult, ExerciseDef, Plan, SessionLog, WeeklyReviewSummary } from '../data/schema';
+import type { BenchmarkResult, Plan, SessionLog, WeeklyReviewSummary } from '../data/schema';
 import { evaluateDeloadTriggers, makeProposal, proposeDeload, type DeloadSignals, type ProposalDraft, type WeeklyChange } from './adaptation';
 import type { Library } from './library';
 import { computeACWR, weekOnWeek, weekTotals, type DatedLoad } from './load';
-import { suggestProgression } from './progression';
 import { allSessions } from './planOps';
 import type { ReadinessResult } from './readiness';
 import type { PainEntry, ColdStartSeed } from '../data/schema';
@@ -71,38 +70,7 @@ export function buildWeeklyReview(inp: WeeklyReviewInput): WeeklyReviewOutput {
   const changes: WeeklyChange[] = [];
   const reasons: string[] = [];
 
-  // 1. Progression suggestions from this week's logged sets, applied to next week's items.
-  const byEx = new Map<string, { sets: SessionLog['sets']; prevFailed: boolean }>();
-  const weekLogs = inp.sessions.filter((s) => !s.deleted && s.date >= ws && s.date <= we).sort((a, b) => a.date.localeCompare(b.date));
-  for (const log of weekLogs) {
-    for (const set of log.sets) {
-      const cur = byEx.get(set.exerciseId);
-      if (!cur) byEx.set(set.exerciseId, { sets: [set], prevFailed: false });
-      else if (cur.sets[0].at.slice(0, 10) === set.at.slice(0, 10)) cur.sets.push(set);
-      else byEx.set(set.exerciseId, { sets: [set], prevFailed: cur.sets.some((x) => !x.completed) });
-    }
-  }
-  const nextItems = allSessions(inp.plan).filter((s) => s.date >= nextWs && s.status === 'planned').flatMap((s) => s.items);
-  for (const [exId, { sets, prevFailed }] of byEx) {
-    const ex: ExerciseDef | undefined = inp.library.get(exId);
-    const item = nextItems.find((i) => i.exerciseId === exId && i.load.value !== null);
-    if (!ex || !item) continue;
-    const sug = suggestProgression({
-      exercise: ex,
-      lastSets: sets,
-      previousFailed: prevFailed,
-      bodyMassKg: inp.bodyMassKg,
-      current: item.load,
-      fingerStatusLow: inp.fingerStatusLowToday,
-      recentFingerPainMax: inp.recentFingerPainMax,
-    }, r);
-    if ((sug.action === 'increase' || sug.action === 'decrease') && sug.newValue !== null) {
-      changes.push({ type: 'progression', exerciseId: exId, mode: item.load.mode, value: sug.newValue, fromDate: nextWs });
-      reasons.push(`${ex.name}: ${sug.reason}`);
-    }
-  }
-
-  // 2. Finger week-on-week flag -> trim next week's finger volume by 10 %.
+  // 1. Finger week-on-week flag -> trim next week's finger volume by 10 %.
   if (wow.fingerFlag) {
     changes.push({ type: 'scale_finger_volume', weekStart: nextWs, factor: 0.9 });
     reasons.push(`Finger load rose ${wow.fingerPct} % this week: next week's finger volume −10 %.`);
