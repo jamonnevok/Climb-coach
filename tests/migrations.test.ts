@@ -77,6 +77,49 @@ describe('v0 -> v1 normalisation', () => {
   });
 });
 
+describe('v2 -> v3 settings migration', () => {
+  it('fills new planning defaults without replacing existing settings', () => {
+    const result = migrateSnapshot({
+      app: 'climb-coach',
+      schemaVersion: 2,
+      stores: {
+        settings: [{ id: SETTINGS_ID, sessionsPerWeek: 2, preferredDays: [0, 4], theme: 'light' }],
+      },
+    });
+    const settings = result.stores.settings[0];
+    expect(settings.sessionsPerWeek).toBe(2);
+    expect(settings.preferredDays).toEqual([0, 4]);
+    expect(settings.theme).toBe('light');
+    expect(settings.performanceBlockWeeks).toBe(3);
+    expect(settings.trainingDayVenues).toEqual([]);
+  });
+
+  it('fills venue equipment defaults while preserving explicitly selected equipment', () => {
+    const result = migrateSnapshot({
+      app: 'climb-coach',
+      schemaVersion: 2,
+      stores: {
+        settings: [{
+          id: SETTINGS_ID,
+          trainingDayVenues: [
+            { day: 1, venue: 'kilter' },
+            { day: 3, venue: 'climbing_gym' },
+            { day: 5, venue: 'strength_gym' },
+            { day: 6, venue: 'home_hangboard', equipment: ['hangboard', 'weights'] },
+          ],
+        }],
+      },
+    });
+    const venues = result.stores.settings[0].trainingDayVenues;
+    expect(venues).toEqual([
+      { day: 1, venue: 'kilter', equipment: ['kilter', 'hangboard'] },
+      { day: 3, venue: 'climbing_gym', equipment: ['wall', 'climbing_wall', 'rope'] },
+      { day: 5, venue: 'strength_gym', equipment: ['hangboard', 'weights', 'no_hang_device', 'loading_pin', 'pullup_bar', 'pulley', 'tindeq', 'band'] },
+      { day: 6, venue: 'home_hangboard', equipment: ['hangboard', 'weights'] },
+    ]);
+  });
+});
+
 describe('runner', () => {
   it('rejects snapshots from a newer app', () => {
     expect(() => migrateSnapshot({ app: 'climb-coach', schemaVersion: SCHEMA_VERSION + 1, stores: {} })).toThrow(MigrationError);

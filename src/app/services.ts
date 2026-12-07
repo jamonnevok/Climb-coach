@@ -55,6 +55,33 @@ export interface KilterImportResult {
   rejected: number;
 }
 
+function retainCompletedSessions(generated: Plan, previous?: Plan): Plan {
+  if (!previous) return generated;
+  const completed = previous.weeks.flatMap((week) => week.sessions).filter((session) => session.status === 'done');
+  if (!completed.length) return generated;
+  return {
+    ...generated,
+    weeks: generated.weeks.map((week) => {
+      const end = addDays(week.startDate, 7);
+      const retained = completed.filter((session) => session.date >= week.startDate && session.date < end);
+      if (!retained.length) return week;
+      const completedTrainingDates = new Set(
+        retained.filter((session) => session.kind !== 'prehab').map((session) => session.date),
+      );
+      const sessions = week.sessions.filter((session) =>
+        session.kind === 'prehab' || session.status !== 'planned' || !completedTrainingDates.has(session.date),
+      );
+      const existingIds = new Set(sessions.map((session) => session.id));
+      return {
+        ...week,
+        sessions: [...sessions, ...retained.filter((session) => !existingIds.has(session.id))]
+          .sort((a, b) => a.date.localeCompare(b.date)),
+        notes: [...(week.notes ?? []), `${retained.length} completed session(s) retained after regeneration.`],
+      };
+    }),
+  };
+}
+
 function kilterRecordId(sourceKey: string): string {
   let first = 2166136261;
   let second = 0x9e3779b9;
@@ -343,7 +370,7 @@ export class Services {
         };
       }),
     };
-    const reconciled = this.reconcileInjuryPlan(plan, data, d);
+    const reconciled = this.reconcileInjuryPlan(retainCompletedSessions(plan, previous), data, d);
     let preserved = reconciled.plan;
     for (const proposal of data.proposals.filter((p) => p.status === 'accepted' && p.kind === 'progression')) {
       preserved = applyProposal(preserved, { ...proposal, payload: { ...proposal.payload, fromDate: d.today } }, d.lib, d.ctx).plan;

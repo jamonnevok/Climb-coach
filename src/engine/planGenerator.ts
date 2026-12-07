@@ -22,6 +22,7 @@ import {
   type TemplateItem,
   type Thresholds,
 } from '../config';
+import { defaultVenueEquipment } from '../data/defaults';
 import { addDays, diffDays, nowISO, startOfWeek, weekdayIndex, type ISODate } from '../lib/dates';
 import { newId } from '../lib/ids';
 import {
@@ -37,12 +38,16 @@ import {
   type PlanWeek,
   type ProfileEntry,
   type Settings,
+  type VenueEquipment,
+  type VenueType,
 } from '../data/schema';
 import type { Domain, WeaknessRanking } from './assessment';
 import { estimate1RMAdded } from './assessment';
 import { benchmarkValue, latestBenchmarks, type Library } from './library';
 import { estimatePlannedSession, fingerCapsForWeek, plannedItemFingerLoad, type DatedLoad, type LoadContext } from './load';
 import { checkRules, isHigh, maxIntensity } from './planRules';
+import { capSessionItems, exerciseSupportsVenue, venueExerciseScore } from './sessionConstraints';
+import { estimatedItemSeconds, estimatedSessionDurationMin } from './sessionTiming';
 
 /* ------------------------------------------------------------------ */
 /* Inputs                                                              */
@@ -89,12 +94,13 @@ const TRAINING_BLOCKS: BlockKind[] = ['strength', 'power', 'power_endurance', 'p
 
 function mkBlock(kind: BlockKind, startDate: ISODate, weeks: number, focus: string[], userInserted = false): MacroBlock {
   const training = TRAINING_BLOCKS.includes(kind);
+  const hasDeload = kind === 'performance' ? weeks >= 3 : weeks >= 4;
   return {
     id: newId(),
     kind,
     startDate,
     weeks,
-    deloadWeekIndex: training && weeks >= 4 ? weeks - 1 : null,
+    deloadWeekIndex: training && hasDeload ? weeks - 1 : null,
     focus,
     retestAtEnd: training,
     userInserted,
@@ -111,6 +117,7 @@ export interface MacroInput {
   start: ISODate;
   targetDate: ISODate | null;
   mode: Settings['mode'];
+  performanceBlockWeeks?: number;
   phases: InsertedPhase[];
   focus: string[];
   rules?: Rules;
@@ -145,7 +152,11 @@ export function buildMacro(inp: MacroInput): MacroBlock[] {
     // Backwards: taper, then cycle reversed.
     const rev: { kind: BlockKind; weeks: number }[] = [{ kind: 'taper', weeks: Math.min(r.taperWeeks, remaining) }];
     let left = remaining - rev[0].weeks;
-    const cyc = [...r.cycle].reverse() as { kind: BlockKind; weeks: number }[];
+    const cyc = [...r.cycle].map((block) =>
+      block.kind === 'performance'
+        ? { ...block, weeks: Math.max(1, Math.min(4, Math.round(inp.performanceBlockWeeks ?? block.weeks))) }
+        : block,
+    ).reverse() as { kind: BlockKind; weeks: number }[];
     let i = 0;
     while (left >= r.minBlockWeeks) {
       const c = cyc[i % cyc.length];
@@ -157,10 +168,15 @@ export function buildMacro(inp: MacroInput): MacroBlock[] {
     if (left > 0) {
       // Leftover < minBlockWeeks: extend the earliest block up to maxBlockWeeks, rest -> maintenance.
       const first = rev[rev.length - 1];
-      const add = Math.min(left, r.maxBlockWeeks - first.weeks);
-      first.weeks += add;
-      left -= add;
-      if (left > 0) rev.push({ kind: 'maintenance', weeks: left });
+      if (first.kind === 'performance') {
+        rev.push({ kind: 'maintenance', weeks: left });
+        left = 0;
+      } else {
+        const add = Math.min(left, r.maxBlockWeeks - first.weeks);
+        first.weeks += add;
+        left -= add;
+        if (left > 0) rev.push({ kind: 'maintenance', weeks: left });
+      }
     }
     for (const b of rev.reverse()) {
       blocks.push(mkBlock(b.kind, cursor, b.weeks, focus));
@@ -169,9 +185,13 @@ export function buildMacro(inp: MacroInput): MacroBlock[] {
   } else {
     let i = 0;
     while (remaining > 0) {
-      const c = r.cycle[i % r.cycle.length] as { kind: BlockKind; weeks: number };
+      const source = r.cycle[i % r.cycle.length] as { kind: BlockKind; weeks: number };
+      const c = source.kind === 'performance'
+        ? { ...source, weeks: Math.max(1, Math.min(4, Math.round(inp.performanceBlockWeeks ?? source.weeks))) }
+        : source;
       const w = Math.min(c.weeks, remaining);
-      blocks.push(mkBlock(w < r.minBlockWeeks ? 'maintenance' : c.kind, cursor, w, focus));
+      const actualKind = w < r.minBlockWeeks && c.kind !== 'performance' ? 'maintenance' : c.kind;
+      blocks.push(mkBlock(actualKind, cursor, w, focus));
       cursor = addDays(cursor, w * 7);
       remaining -= w;
       i++;
@@ -267,6 +287,7 @@ export function prescribeLoad(rx: RxKey | undefined, ex: ExerciseDef, c: RxConte
     case 'max_hang_open':
       return ref === null ? missing('added_kg') : { mode: 'added_kg', value: r05(ref * pct * p.openHandFactor * intF - c.bm) };
     case 'min_edge':
+    case 'bodyweight_max_hang':
       return { mode: 'bodyweight', value: null };
     case 'one_arm':
       return ref === null ? missing('removed_kg') : { mode: 'removed_kg', value: Math.max(0, r05(c.bm - (ref / 2) * p.oneArmFactor * intF)) };
@@ -349,6 +370,7 @@ function materialiseItem(t: TemplateItem, lib: Library, rx: RxContext, wp: WeekP
     edgeMm: ex.edgeMm,
     rpeTarget: ex.category === 'test' ? 10 : wp.isDeload ? 6 : ex.fingerIntensity === 'max' ? 8 : 7,
     notes: pres.note,
+    priority: t.priority ?? 1,
   };
 }
 
@@ -370,9 +392,50 @@ function warmupItems(tpl: SessionTemplate, items: PlannedItem[], lib: Library): 
     .map((e) => ({ id: newId(), exerciseId: e.id, role: 'warmup' as const, timer: { ...e.timer }, load: { mode: e.loadMode, value: null }, grip: e.defaultGrip, edgeMm: e.edgeMm }));
 }
 
-function cooldownItem(lib: Library): PlannedItem[] {
-  const e = lib.get('cooldown_easy');
+function cooldownItem(lib: Library, venue: VenueType): PlannedItem[] {
+  const e = lib.get(venue === 'kilter' ? 'cooldown_board_easy' : 'cooldown_easy');
   return e ? [{ id: newId(), exerciseId: e.id, role: 'cooldown', timer: { ...e.timer }, load: { mode: 'none', value: null } }] : [];
+}
+
+function venueSessionTitle(
+  venue: VenueType,
+  kind: PlannedSession['kind'],
+  items: PlannedItem[],
+  lib: Library,
+): string | undefined {
+  if (venue === 'any' || venue === 'outdoor' || kind === 'test' || kind === 'prehab') return undefined;
+  const exercises = items.map((item) => lib.get(item.exerciseId)).filter((exercise): exercise is ExerciseDef => !!exercise);
+  const categories = new Set(exercises.map((exercise) => exercise.category));
+  const hasHangboard = items.some((item) => {
+    const exercise = lib.get(item.exerciseId);
+    return item.role === 'main' && exercise?.category === 'finger' && exercise.equipment.includes('hangboard');
+  });
+  const hasBoard = items.some((item) =>
+    item.role === 'main' && (lib.get(item.exerciseId)?.equipment.includes('kilter') ?? false),
+  );
+  const hasFinger = categories.has('finger') || hasHangboard;
+  const hasPull = categories.has('pull');
+
+  if (venue === 'kilter') {
+    if (hasBoard && hasHangboard) return 'Hangboard + board climbing';
+    if (hasBoard) return categories.has('power') ? 'Board power' : 'Board climbing';
+    if (hasHangboard) return 'Hangboard strength';
+    return 'Kilter session';
+  }
+  if (venue === 'climbing_gym') {
+    if (categories.has('technique') && (categories.has('climbing') || categories.has('power') || categories.has('endurance'))) {
+      return 'Technique + gym climbing';
+    }
+    if (categories.has('technique')) return 'Climbing technique';
+    if (categories.has('climbing') || categories.has('power') || categories.has('endurance')) return 'Gym climbing';
+  }
+  if (venue === 'strength_gym' || venue === 'home_hangboard') {
+    if (hasFinger && hasPull) return 'Hangboard + pulling strength';
+    if (hasFinger) return 'Hangboard strength';
+    if (hasPull) return 'Pulling strength';
+    if (categories.has('core') || categories.has('antagonist')) return 'Strength accessories';
+  }
+  return undefined;
 }
 
 export function buildSession(
@@ -384,25 +447,140 @@ export function buildSession(
   ctx: LoadContext,
   r: Rules = defaultRules,
   priorities?: Map<string, number>,
+  venueType: VenueType = 'any',
+  deferCaps = false,
+  templates: PlanTemplates = defaultTemplates,
+  venueEquipment: VenueEquipment[] = defaultVenueEquipment(venueType),
 ): PlannedSession {
-  const main = tpl.items.map((t) => {
+  let main = tpl.items.map((original) => {
+    const substitution = templates.venueExerciseSubstitutions[venueType]?.[original.ex];
+    const t = substitution ? { ...original, ex: substitution } : original;
     const it = materialiseItem(t, lib, rx, wp, r);
     if (it && priorities) priorities.set(it.id, t.priority ?? 1);
     return it;
   }).filter((x): x is PlannedItem => !!x);
-  const items = tpl.kind === 'prehab' ? main : [...warmupItems(tpl, main, lib), ...main, ...cooldownItem(lib)];
+  if (venueType !== 'any') {
+    main = main.filter((item) => {
+      const exercise = lib.get(item.exerciseId);
+      return !!exercise && exerciseSupportsVenue(exercise, venueType, venueEquipment);
+    });
+    if (venueType === 'strength_gym' && (tpl.kind === 'training' || tpl.kind === 'test')) {
+      if (main.some((item) => item.exerciseId === 'max_hang_20_hc')) {
+        main = main.filter((item) => item.exerciseId !== 'max_hang_20_open');
+      }
+      const pull = main.find((item) => lib.get(item.exerciseId)?.category === 'pull');
+      if (pull) main = main.map((item) => item.id === pull.id ? { ...item, role: 'main' } : item);
+      const categories = () => new Set(main.map((item) => lib.get(item.exerciseId)?.category));
+      for (const complement of templates.venueComplements.strength_gym ?? []) {
+        if (tpl.kind === 'test' && complement.role === 'main') continue;
+        const exercise = lib.get(complement.ex);
+        if (!exercise || categories().has(exercise.category)) continue;
+        const item = materialiseItem(complement, lib, rx, wp, r);
+        if (!item || !exerciseSupportsVenue(exercise, venueType, venueEquipment)) continue;
+        const prioritized = { ...item, priority: complement.priority ?? 1 };
+        main.push(prioritized);
+        if (priorities) priorities.set(prioritized.id, prioritized.priority!);
+      }
+    }
+  }
+  const hasBoardMain = main.some((item) =>
+    item.role === 'main' && (lib.get(item.exerciseId)?.equipment.includes('kilter') ?? false),
+  );
+  const hasHangboardMain = main.some((item) => {
+    const exercise = lib.get(item.exerciseId);
+    return item.role === 'main' && exercise?.category === 'finger' && exercise.equipment.includes('hangboard');
+  });
+  if (
+    venueType === 'kilter' &&
+    venueEquipment.includes('hangboard') &&
+    hasBoardMain &&
+    !hasHangboardMain &&
+    tpl.kind !== 'test'
+  ) {
+    for (const candidate of templates.kilterHangboardByBlock[wp.block.kind] ?? []) {
+      const exercise = lib.get(candidate.ex);
+      if (!exercise || !exerciseSupportsVenue(exercise, venueType, venueEquipment)) continue;
+      const boardItems = main
+        .filter((item) => item.role === 'main' && (lib.get(item.exerciseId)?.equipment.includes('kilter') ?? false))
+        .sort((left, right) => (left.priority ?? 1) - (right.priority ?? 1));
+      const boardItem = boardItems[0];
+      if (!boardItem) break;
+      const item = materialiseItem(candidate, lib, rx, wp, r);
+      if (!item) continue;
+
+      while (main.filter((current) => current.role === 'main').length >= templates.sessionCaps.main) {
+        const remove = main
+          .filter((current) => current.role === 'main' && current.id !== boardItem.id)
+          .sort((left, right) => (right.priority ?? 1) - (left.priority ?? 1))[0];
+        if (!remove) break;
+        main = main.filter((current) => current.id !== remove.id);
+      }
+      if (main.filter((current) => current.role === 'main').length < templates.sessionCaps.main) {
+        main.push({ ...item, priority: 5 });
+        if (priorities) priorities.set(item.id, 5);
+        break;
+      }
+    }
+  }
+  if (venueType === 'kilter') {
+    main.sort((left, right) => {
+      const leftHangboard = lib.get(left.exerciseId)?.equipment.includes('hangboard') ?? false;
+      const rightHangboard = lib.get(right.exerciseId)?.equipment.includes('hangboard') ?? false;
+      if (leftHangboard !== rightHangboard) return leftHangboard ? -1 : 1;
+      const leftBoard = lib.get(left.exerciseId)?.equipment.includes('kilter') ?? false;
+      const rightBoard = lib.get(right.exerciseId)?.equipment.includes('kilter') ?? false;
+      return Number(leftBoard) - Number(rightBoard);
+    });
+  }
+  if (!deferCaps) main = capSessionItems(main, new Set(), templates.sessionCaps);
+  const warmups = warmupItems(tpl, main, lib).filter((item) => {
+    const exercise = lib.get(item.exerciseId);
+    return !!exercise && exerciseSupportsVenue(exercise, venueType, venueEquipment);
+  });
+  const hasBoardWork = main.some((item) => lib.get(item.exerciseId)?.equipment.includes('kilter'));
+  if (
+    venueType === 'kilter' &&
+    venueEquipment.includes('hangboard') &&
+    hasBoardWork &&
+    !warmups.some((item) => item.exerciseId === 'finger_warmup_ramp')
+  ) {
+    const exercise = lib.get('finger_warmup_ramp');
+    if (exercise && exerciseSupportsVenue(exercise, venueType, venueEquipment)) {
+      warmups.push({
+        id: newId(),
+        exerciseId: exercise.id,
+        role: 'warmup',
+        timer: { ...exercise.timer },
+        load: { mode: exercise.loadMode, value: null },
+        grip: exercise.defaultGrip,
+        edgeMm: exercise.edgeMm,
+        priority: 5,
+      });
+    }
+  }
+  for (const warmup of warmups) {
+    if (warmup.exerciseId === 'finger_warmup_ramp') warmup.priority = 5;
+  }
+  const cooldowns = cooldownItem(lib, venueType).filter((item) => {
+    const exercise = lib.get(item.exerciseId);
+    return !!exercise && exerciseSupportsVenue(exercise, venueType, venueEquipment);
+  });
+  const items = tpl.kind === 'prehab' ? main : [...warmups, ...main, ...cooldowns];
   const fi = maxIntensity(main.map((i) => lib.get(i.exerciseId)?.fingerIntensity ?? 'none'));
-  const dur = Math.round(tpl.durationMin * (tpl.kind === 'test' ? 1 : Math.max(0.6, wp.volume)));
+  const dur = estimatedSessionDurationMin(items, lib, venueType);
+  const title = venueSessionTitle(venueType, tpl.kind, items, lib) ?? tpl.title;
   const s: PlannedSession = {
     id: newId(),
     date,
     kind: tpl.kind,
-    title: tpl.title + (wp.isDeload && tpl.kind !== 'test' && tpl.kind !== 'prehab' ? ' (deload)' : ''),
+    title: title + (wp.isDeload && tpl.kind !== 'test' && tpl.kind !== 'prehab' ? ' (deload)' : ''),
     estDurationMin: dur,
     estSessionRPE: wp.isDeload ? Math.max(3, tpl.sessionRPE - 2) : tpl.sessionRPE,
     fingerIntensity: fi,
     estFingerLoad: 0,
-    location: tpl.location,
+    location: venueType === 'home_hangboard' ? 'home' : venueType === 'outdoor' ? 'outdoor' : venueType === 'any' ? tpl.location : 'gym',
+    venueType,
+    venueEquipment: venueType === 'any' ? undefined : [...venueEquipment],
     items,
     status: 'planned',
     optional: tpl.optional,
@@ -427,6 +605,7 @@ export function assignDays(
   fixed: { day: number; fingerIntensity: PlannedSession['fingerIntensity'] }[],
   prevWeekLastDayHigh: boolean,
   r: Rules = defaultRules,
+  constraints?: { allowedDaysBySession?: number[][]; venueScoresBySession?: number[][] },
 ): number[] | null {
   const minMax = r.recovery.minDaysBetweenMaxFinger;
   let best: { days: number[]; score: number } | null = null;
@@ -451,6 +630,9 @@ export function assignDays(
   const score = () => {
     const days = [...cur, ...fixed.map((f) => f.day)].sort((a, b) => a - b);
     let s = cur.reduce((acc, d, i) => acc + (preferred.includes(d) ? 10 - i : 0), 0);
+    if (constraints?.venueScoresBySession) {
+      s += cur.reduce((acc, d, i) => acc + (constraints.venueScoresBySession?.[i]?.[d] ?? 0) * 100, 0);
+    }
     for (let i = 1; i < days.length; i++) s += Math.min(days[i] - days[i - 1], 3); // spread sessions
     return s;
   };
@@ -461,6 +643,7 @@ export function assignDays(
       return;
     }
     for (const d of avail) {
+      if (constraints?.allowedDaysBySession && !constraints.allowedDaysBySession[i]?.includes(d)) continue;
       if (cur.includes(d)) continue;
       cur.push(d);
       if (ok()) rec(i + 1);
@@ -571,7 +754,7 @@ export function buildWeek(inp: BuildWeekInput): PlanWeek {
   const projectingish = ['projecting', 'performance', 'power_endurance', 'taper'].includes(block.kind);
   for (const d of outdoorDates) {
     const tplOut = projectingish ? T.outdoorProjecting : T.outdoor;
-    fixedSessions.push(buildSession(tplOut, d, lib, inp.rx, { ...wp, volume: 1 }, inp.ctx, r));
+    fixedSessions.push(buildSession(tplOut, d, lib, inp.rx, { ...wp, volume: 1 }, inp.ctx, r, undefined, 'outdoor', false, T));
     const replaceIdx = [...tpls.keys()].reverse().find((i) => tpls[i].kind !== 'test' && !(tpls[i].kind === 'training' && i === 0));
     if (replaceIdx !== undefined && tpls.length > 1) tpls.splice(replaceIdx, 1);
     else if (tpls.length === 1 && tpls[0].kind !== 'test') tpls = [];
@@ -579,26 +762,88 @@ export function buildWeek(inp: BuildWeekInput): PlanWeek {
 
   // Materialise remaining sessions (dates assigned below).
   const priorities = new Map<string, number>();
-  let sessions = tpls.map((t) => buildSession(t, weekStart, lib, inp.rx, wp, inp.ctx, r, priorities));
+  let sessions = tpls.map((t) => buildSession(t, weekStart, lib, inp.rx, wp, inp.ctx, r, priorities, 'any', true, T));
   const bonus = block.kind === 'newborn' ? (T.blocks.newborn.bonus as SessionTemplate | undefined) : undefined;
 
-  const available = [0, 1, 2, 3, 4, 5, 6].filter((i) => !unavailable.has(weekDates[i]));
+  const venueByDay = new Map(inp.settings.trainingDayVenues.map((entry) => [entry.day, entry]));
+  const venuesConfigured = inp.settings.trainingDayVenues.some(({ venue }) => venue !== 'any');
+  const trainingDays = venuesConfigured ? inp.settings.preferredDays : [0, 1, 2, 3, 4, 5, 6];
+  const available = trainingDays.filter((i) => !unavailable.has(weekDates[i]));
   const fixed = fixedSessions.map((s) => ({ day: weekdayIndex(s.date), fingerIntensity: s.fingerIntensity }));
-  let days = assignDays(sessions, available, inp.settings.preferredDays, fixed, inp.prevWeekLastDayHigh, r);
+  const assignmentConstraints = (): { allowedDaysBySession: number[][]; venueScoresBySession: number[][] } | undefined => {
+    if (!venuesConfigured) return undefined;
+    const venueScoresBySession = sessions.map(() => Array<number>(7).fill(0));
+    const allowedDaysBySession = sessions.map((session, sessionIndex) =>
+      available.filter((day) => {
+      const venueEntry = venueByDay.get(day);
+      const venue = venueEntry?.venue ?? 'any';
+      const equipment = venueEntry?.equipment ?? defaultVenueEquipment(venue);
+        const exercises = session.items.filter((item) =>
+          item.role === 'main' || item.role === 'accessory' || item.role === 'prehab',
+        );
+        const score = exercises.reduce((total, item) => {
+          const exercise = lib.get(item.exerciseId);
+        return total + (exercise ? venueExerciseScore(exercise, venue, equipment) * (1 + 1 / Math.max(1, item.priority ?? 2)) : 0);
+        }, 0);
+        venueScoresBySession[sessionIndex][day] = score;
+        const hasMain = exercises.some((item) => {
+          if (item.role !== 'main') return false;
+          const exercise = lib.get(item.exerciseId);
+        return !!exercise && exerciseSupportsVenue(exercise, venue, equipment);
+        });
+        return hasMain && score > 0;
+      }),
+    );
+    return { allowedDaysBySession, venueScoresBySession };
+  };
+  let days = assignDays(sessions, available, inp.settings.preferredDays, fixed, inp.prevWeekLastDayHigh, r, assignmentConstraints());
   while (!days && sessions.length) {
-    // Could not satisfy recovery rules: drop the least important session.
+    // Keep recovery rules intact when venue-compatible days cannot fit every session.
     const dropped = sessions.pop()!;
-    notes.push(`"${dropped.title}" dropped this week: not enough available days that respect recovery rules.`);
-    days = assignDays(sessions, available, inp.settings.preferredDays, fixed, inp.prevWeekLastDayHigh, r);
+    tpls.pop();
+    notes.push(venuesConfigured
+      ? `"${dropped.title}" dropped this week: venue availability and recovery spacing conflict; recovery rules take priority.`
+      : `"${dropped.title}" dropped this week: not enough available days that respect recovery rules.`);
+    days = assignDays(sessions, available, inp.settings.preferredDays, fixed, inp.prevWeekLastDayHigh, r, assignmentConstraints());
   }
-  sessions = sessions.map((s, i) => ({ ...s, date: weekDates[days![i]] }));
+  priorities.clear();
+  sessions = sessions.map((_, i) => {
+    const day = days![i];
+    const venueEntry = venuesConfigured ? venueByDay.get(day) : undefined;
+    const venue = venueEntry?.venue ?? 'any';
+    const equipment = venueEntry?.equipment ?? defaultVenueEquipment(venue);
+    return buildSession(
+      tpls[i],
+      weekDates[day],
+      lib,
+      inp.rx,
+      wp,
+      inp.ctx,
+      r,
+      priorities,
+      venue,
+      false,
+      T,
+      equipment,
+    );
+  }).filter((session) => {
+    const hasTrainingItem = session.items.some((item) => item.role === 'main');
+    if (!hasTrainingItem) notes.push(`"${session.title}" dropped: no key exercise is supported at its assigned venue.`);
+    return hasTrainingItem;
+  });
   sessions = [...sessions, ...fixedSessions].sort((a, b) => a.date.localeCompare(b.date));
 
   if (bonus) {
     const used = new Set(sessions.map((s) => s.date));
     const free = available.map((i) => weekDates[i]).filter((d) => !used.has(d));
     const pref = free.find((d) => weekdayIndex(d) >= 5) ?? free[free.length - 1];
-    if (pref) sessions.push(buildSession(bonus, pref, lib, inp.rx, wp, inp.ctx, r));
+    if (pref) {
+      const venueEntry = venuesConfigured ? venueByDay.get(weekdayIndex(pref)) : undefined;
+      const venue = venueEntry?.venue ?? 'any';
+      const equipment = venueEntry?.equipment ?? defaultVenueEquipment(venue);
+      const optional = buildSession(bonus, pref, lib, inp.rx, wp, inp.ctx, r, undefined, venue, false, T, equipment);
+      if (optional.items.some((item) => item.role === 'main')) sessions.push(optional);
+    }
   }
 
   // Prehab: 2 short finger-only slots, not on max-finger or outdoor days, preferring rest days.
@@ -609,7 +854,9 @@ export function buildWeek(inp: BuildWeekInput): PlanWeek {
       .map((i) => weekDates[i])
       .filter((d) => {
         const s = busy.get(d);
-        return !s || (s.fingerIntensity !== 'max' && s.location !== 'outdoor' && s.kind !== 'test');
+        const venue = venueByDay.get(weekdayIndex(d))?.venue ?? 'any';
+        return (!venuesConfigured || venue === 'strength_gym') &&
+          (!s || (s.fingerIntensity !== 'max' && s.location !== 'outdoor' && s.kind !== 'test'));
       })
       .sort((a, b) => Number(busy.has(a)) - Number(busy.has(b)) || a.localeCompare(b));
     const chosen: ISODate[] = [];
@@ -618,14 +865,63 @@ export function buildWeek(inp: BuildWeekInput): PlanWeek {
       if (chosen.every((c) => Math.abs(diffDays(c, d)) >= 2)) chosen.push(d);
     }
     for (const d of candidates) if (chosen.length < slots && !chosen.includes(d)) chosen.push(d);
-    for (const d of chosen) sessions.push(buildSession(T.prehab, d, lib, inp.rx, { ...wp, volume: 1 }, inp.ctx, r));
+    if (venuesConfigured && chosen.length < slots) {
+      notes.push(`Only ${chosen.length} of ${slots} prehab slot(s) fit a strength-gym day without conflicting with recovery rules.`);
+    }
+    for (const d of chosen) {
+      const venue: VenueType = venuesConfigured ? 'strength_gym' : 'any';
+      const venueEntry = venueByDay.get(weekdayIndex(d));
+      sessions.push(buildSession(
+        T.prehab,
+        d,
+        lib,
+        inp.rx,
+        { ...wp, volume: 1 },
+        inp.ctx,
+        r,
+        undefined,
+        venue,
+        false,
+        T,
+        venueEntry?.equipment ?? defaultVenueEquipment(venue),
+      ));
+    }
     sessions.sort((a, b) => a.date.localeCompare(b.date) || (a.kind === 'prehab' ? 1 : -1));
   }
 
   // Finger caps (A2 protection).
   const caps = fingerCapsForWeek(inp.capLoads, weekStart, inp.settings.coldStart, inp.thresholds ?? defaultThresholds);
+  const kilterPairItemsBefore = sessions.flatMap((session) => {
+    if (session.venueType !== 'kilter') return [];
+    const hasHangboard = session.items.some((item) => {
+      const exercise = lib.get(item.exerciseId);
+      return item.role === 'main' && exercise?.category === 'finger' && exercise.equipment.includes('hangboard');
+    });
+    const hasBoard = session.items.some((item) => item.role === 'main' && lib.get(item.exerciseId)?.equipment.includes('kilter'));
+    return hasHangboard && hasBoard
+      ? session.items.filter((item) => {
+          const exercise = lib.get(item.exerciseId);
+          return item.role === 'main' &&
+            (exercise?.category === 'finger' && exercise.equipment.includes('hangboard') || exercise?.equipment.includes('kilter'));
+        })
+      : [];
+  });
   const trimmed = enforceCaps(sessions, caps.weeklyFingerCap, caps.weeklyRestrictedCap, lib, inp.ctx, priorities);
-  sessions = trimmed.sessions;
+  const trimmedById = new Map(trimmed.sessions.flatMap((session) => session.items.map((item) => [item.id, item] as const)));
+  if (kilterPairItemsBefore.some((item) => {
+    const retained = trimmedById.get(item.id);
+    return !retained || estimatedItemSeconds(retained, lib, 'kilter') < estimatedItemSeconds(item, lib, 'kilter');
+  })) {
+    notes.push('Kilter hangboard volume is reduced before board volume when needed to respect the weekly finger-load cap.');
+  }
+  sessions = trimmed.sessions.map((session) => {
+    const title = venueSessionTitle(session.venueType ?? 'any', session.kind, session.items, lib);
+    return {
+      ...session,
+      ...(title ? { title: title + (session.title.endsWith(' (deload)') ? ' (deload)' : '') } : {}),
+      estDurationMin: estimatedSessionDurationMin(session.items, lib, session.venueType),
+    };
+  });
   notes.push(...trimmed.notes);
 
   const violations = checkRules(sessions, { unavailableDates: [...unavailable], rules: r });
@@ -657,7 +953,8 @@ const sum = <T>(xs: T[], f: (x: T) => number) => xs.reduce((s, x) => s + f(x), 0
 /**
  * Trim finger items until the week's estimated finger load fits the cap.
  * Order: restricted grips first (if over the restricted cap), then the least important
- * (highest priority number), most loading items. Never trims tests, warm-ups or cool-downs.
+ * (highest priority number), most loading items. Never trims tests or cool-downs; the finger
+ * warm-up may be removed if it is the only way to satisfy the weekly cap.
  */
 export function enforceCaps(
   sessions: PlannedSession[],
@@ -676,19 +973,25 @@ export function enforceCaps(
   const candidates = (restrictedOnly: boolean) => {
     const out: { s: number; i: number; prio: number; flu: number }[] = [];
     ss.forEach((s, si) => {
-      if (s.kind === 'test' || s.kind === 'prehab' || s.optional) return;
+      if (s.kind === 'prehab' || s.optional) return;
       s.items.forEach((it, ii) => {
-        if (it.role === 'warmup' || it.role === 'cooldown' || it.role === 'prehab') return;
+        if (
+          (s.kind === 'test' && it.exerciseId !== 'finger_warmup_ramp') ||
+          (it.role === 'warmup' && it.exerciseId !== 'finger_warmup_ramp') ||
+          it.role === 'cooldown' ||
+          it.role === 'prehab'
+        ) return;
         const ex = lib.get(it.exerciseId);
         if (!ex || ex.fingerIntensity === 'none') return;
         const grip = it.grip ?? ex.defaultGrip;
         if (restrictedOnly && !(grip && RESTRICTED_GRIPS.includes(grip))) return;
         const flu = plannedItemFingerLoad(it, ctx).flu;
         if (flu <= 0) return;
-        const prio = priorities.get(it.id) ?? (it.role === 'main' ? 2 : 3);
+        const prio = priorities.get(it.id) ?? it.priority ?? (it.role === 'main' ? 2 : 3);
         // Priority-1 items are reduced but never removed (floor: 1 set / 10 min).
         const t = it.timer;
-        const reducible = t.sets > 1 || (!!t.totalS && t.totalS > 600);
+        const reducible = t.sets > 1 || (!!t.totalS && t.totalS > 600) ||
+          (it.exerciseId === 'board_power_attempts' && t.reps > 1);
         if (prio <= 1 && !reducible) return;
         out.push({ s: si, i: ii, prio, flu });
       });
@@ -706,6 +1009,10 @@ export function enforceCaps(
     if (t.sets > 1) {
       t.sets -= 1;
       return `${name}: ${t.sets} sets`;
+    }
+    if (it.exerciseId === 'board_power_attempts' && t.reps > 1) {
+      t.reps -= 1;
+      return `${name}: ${t.reps} attempts`;
     }
     ss[c.s].items.splice(c.i, 1);
     return `${name}: removed`;
@@ -736,6 +1043,7 @@ export function enforceCaps(
   ss = ss.map((s) => ({
     ...s,
     fingerIntensity: maxIntensity(s.items.filter((i) => i.role !== 'warmup' && i.role !== 'cooldown').map((i) => lib.get(i.exerciseId)?.fingerIntensity ?? 'none')),
+    estDurationMin: estimatedSessionDurationMin(s.items, lib, s.venueType),
     estFingerLoad: estimatePlannedSession(s, ctx).fingerLoad,
   }));
   return { sessions: ss, notes };
@@ -797,7 +1105,15 @@ export function generatePlan(inp: GeneratorInput): Plan {
   const start = planStartDate(inp.today);
   const focus = inp.ranking.top;
   const phases = inp.phases ?? (inp.previous?.macro.filter((b) => b.userInserted && b.kind === 'projecting').map((b) => ({ kind: 'projecting' as const, start: b.startDate, weeks: b.weeks })) ?? []);
-  const macro = buildMacro({ start, targetDate: inp.profile.goal.targetDate, mode: inp.settings.mode, phases, focus, rules: inp.rules });
+  const macro = buildMacro({
+    start,
+    targetDate: inp.profile.goal.targetDate,
+    mode: inp.settings.mode,
+    performanceBlockWeeks: inp.settings.performanceBlockWeeks,
+    phases,
+    focus,
+    rules: inp.rules,
+  });
   const rx = rxContext(inp.profile, inp.benchmarks);
   const current = macro[0];
   const weeks = buildBlockWeeks(current, inp, rx, start);
@@ -835,7 +1151,14 @@ function hashInputs(inp: GeneratorInput): string {
     t: inp.today,
     bm: inp.profile.bodyMassKg,
     goal: inp.profile.goal,
-    s: [inp.settings.sessionsPerWeek, inp.settings.mode, inp.settings.preferredDays, inp.settings.unavailableWeekdays],
+    s: [
+      inp.settings.sessionsPerWeek,
+      inp.settings.performanceBlockWeeks,
+      inp.settings.mode,
+      inp.settings.preferredDays,
+      inp.settings.trainingDayVenues,
+      inp.settings.unavailableWeekdays,
+    ],
     b: inp.benchmarks.filter((b) => !b.deleted).map((b) => [b.type, b.date, b.value]),
     top: inp.ranking.top,
   });

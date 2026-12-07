@@ -16,8 +16,8 @@
  */
 import { isValidISODate, nowISO } from '../lib/dates';
 import { newId } from '../lib/ids';
-import { defaultSettings, SETTINGS_ID } from './defaults';
-import { SCHEMA_VERSION, STORE_NAMES, type Snapshot, type StoreName } from './schema';
+import { defaultSettings, defaultVenueEquipment, SETTINGS_ID } from './defaults';
+import { SCHEMA_VERSION, STORE_NAMES, type Snapshot, type StoreName, type VenueType } from './schema';
 
 /** Loosely-typed snapshot as it may exist on disk in any past version. */
 export interface RawSnapshot {
@@ -194,9 +194,40 @@ function migrateV1toV2(s: RawSnapshot): RawSnapshot {
   return { ...s, stores, schemaVersion: 2 };
 }
 
+/** v2 -> v3: add configurable Performance length and equipment-aware training-day venues. */
+function migrateV2toV3(s: RawSnapshot): RawSnapshot {
+  const stores = { ...(s.stores ?? {}) };
+  const defaults = defaultSettings() as unknown as Rec;
+  stores.settings = (stores.settings ?? []).filter(isObj).map((row) => {
+    const trainingDayVenues = Array.isArray(row.trainingDayVenues)
+      ? row.trainingDayVenues.filter(isObj).map((entry) => {
+        const venue = ['any', 'kilter', 'climbing_gym', 'strength_gym', 'home_hangboard', 'outdoor'].includes(String(entry.venue))
+          ? entry.venue as VenueType
+          : 'any';
+        return {
+          ...entry,
+          venue,
+          equipment: Array.isArray(entry.equipment)
+            ? entry.equipment.filter((item): item is string => typeof item === 'string')
+            : defaultVenueEquipment(venue),
+        };
+      })
+      : [];
+    return {
+      ...defaults,
+      ...row,
+      trainingDayVenues,
+      performanceBlockWeeks:
+        typeof row.performanceBlockWeeks === 'number' ? row.performanceBlockWeeks : defaults.performanceBlockWeeks,
+    };
+  });
+  return { ...s, stores, schemaVersion: 3 };
+}
+
 export const MIGRATIONS: Migration[] = [
   { from: 0, to: 1, description: 'Normalise pre-release/partial data to schema v1', up: normaliseV0toV1 },
   { from: 1, to: 2, description: 'Add progressive injury recovery metadata', up: migrateV1toV2 },
+  { from: 2, to: 3, description: 'Add Performance block length and training-day venues', up: migrateV2toV3 },
 ];
 
 /**

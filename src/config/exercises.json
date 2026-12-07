@@ -103,10 +103,34 @@
   "rationale": "Low-intensity movement and light stretching to finish the session calmly.",
   "references": [],
   "evidence": "coaching_practice",
-  "equipment": [],
+  "equipment": ["wall"],
   "cues": [
    "Easy traverse or jugs 3-4 min",
    "Gentle forearm and finger extensor stretches"
+  ]
+ },
+ {
+  "id": "cooldown_board_easy",
+  "name": "Cool-down: easy board climbing + forearm flush",
+  "category": "cooldown",
+  "timer": {
+   "kind": "countdown",
+   "sets": 1,
+   "reps": 1,
+   "workS": 0,
+   "restS": 0,
+   "setRestS": 0,
+   "totalS": 420
+  },
+  "loadMode": "none",
+  "fingerIntensity": "low",
+  "rationale": "Easy movement on large holds and light stretching to finish a board session calmly.",
+  "references": [],
+  "evidence": "coaching_practice",
+  "equipment": ["kilter"],
+  "cues": [
+   "Use easy problems with large holds",
+   "Finish with gentle forearm and finger extensor stretches"
   ]
  },
  {
@@ -176,6 +200,43 @@
    "open_hand"
   ],
   "edgeMm": 20
+ },
+ {
+  "id": "max_hang_20_bw_hc",
+  "name": "Bodyweight max hangs 20 mm — half crimp",
+  "category": "finger",
+  "timer": {
+   "kind": "hang",
+   "sets": 3,
+   "reps": 1,
+   "workS": 10,
+   "restS": 0,
+   "setRestS": 180
+  },
+  "loadMode": "bodyweight",
+  "fingerIntensity": "max",
+  "rationale": "Max-hang training on a 20 mm edge without requiring added weights.",
+  "references": [
+   "lopez2012",
+   "lopez2019",
+   "medernach2015",
+   "levernier2019"
+  ],
+  "evidence": "research",
+  "equipment": [
+   "hangboard"
+  ],
+  "defaultGrip": "half_crimp",
+  "gripOptions": [
+   "half_crimp",
+   "open_hand"
+  ],
+  "edgeMm": 20,
+  "cues": [
+   "Index-middle-ring-little on edge, thumb off",
+   "Shoulders engaged, slight elbow bend",
+   "Stop the set if the grip changes"
+  ]
  },
  {
   "id": "min_edge_hang",
@@ -665,6 +726,31 @@
   "cues": [
    "3-5 problems at/near max",
    "3-4 min rest between attempts",
+   "Stop when quality drops"
+  ]
+ },
+ {
+  "id": "board_power_attempts",
+  "name": "Kilter power: short problem attempts",
+  "category": "power",
+  "timer": {
+   "kind": "reps",
+   "sets": 5,
+   "reps": 3,
+   "workS": 24,
+   "restS": 180,
+   "setRestS": 240
+  },
+  "loadMode": "grade",
+  "fingerIntensity": "high",
+  "rationale": "Short powerful board problems with full recovery between attempts.",
+  "references": ["anderson2014"],
+  "evidence": "coaching_practice",
+  "equipment": ["kilter"],
+  "defaultGrip": "open_hand",
+  "cues": [
+   "Choose short powerful problems suited to your level",
+   "Rest 3-4 minutes between attempts",
    "Stop when quality drops"
   ]
  },

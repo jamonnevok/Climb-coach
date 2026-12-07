@@ -253,13 +253,13 @@ export function withComputedLoads(session: SessionLog, climbs: ClimbLog[], ctx: 
 
 export interface PlannedEstimateConfig {
   /** Fraction of a climbing block's duration actually spent on holds. */
-  climbBlockOnHoldsFraction: number;
+  climbBlockOnHoldsFraction?: number;
 }
-const PLANNED_DEFAULTS: PlannedEstimateConfig = { climbBlockOnHoldsFraction: 0.15 };
 
-export function plannedItemFingerLoad(item: PlannedItem, ctx: LoadContext, opts = PLANNED_DEFAULTS): FingerLoadResult {
+export function plannedItemFingerLoad(item: PlannedItem, ctx: LoadContext, opts: PlannedEstimateConfig = {}): FingerLoadResult {
   const info = ctx.exercise(item.exerciseId);
   if (!info || info.fingerIntensity === 'none') return { flu: 0, restricted: 0 };
+  const c = cfgOf(ctx).fingerLoad;
   const t = item.timer;
   let seconds: number;
   if (t.kind === 'arc') seconds = t.totalS ?? 0; // continuous climbing
@@ -267,14 +267,24 @@ export function plannedItemFingerLoad(item: PlannedItem, ctx: LoadContext, opts 
     // Climbing-type blocks (climbing, technique, power, endurance, tests on the wall, warm-up climbing):
     // only a fraction of the block is spent on holds. Pure finger work (hangboard) counts fully.
     const onWall = info.category !== 'finger' && info.category !== 'prehab';
-    seconds = t.totalS * (onWall ? opts.climbBlockOnHoldsFraction : 1);
+    seconds = t.totalS * (onWall ? opts.climbBlockOnHoldsFraction ?? c.plannedClimbingOnHoldsFraction : 1);
   } else seconds = t.sets * t.reps * t.workS;
   const grip = item.grip ?? info.defaultGrip;
-  const intensity =
+  const unmeasuredLoad = item.load.value === null &&
+    ['added_kg', 'removed_kg', 'percent_bw', 'target_force_kg'].includes(item.load.mode);
+  const intensity = unmeasuredLoad
+    ? c.unmeasuredLoadIntensityFactor
+    :
     item.load.mode === 'grade' || item.load.mode === 'none'
-      ? cfgOf(ctx).fingerLoad.intensityFactor[info.fingerIntensity]
+      ? c.intensityFactor[info.fingerIntensity]
       : relativeIntensity(item.load, undefined, info, ctx);
-  const flu = fluFromSeconds(seconds, intensity, grip, item.edgeMm ?? info.edgeMm, ctx);
+  const categoryMultipliers = c.plannedIntensityMultiplierByCategory as Partial<Record<ExerciseCategory, number>>;
+  const exerciseMultipliers: Record<string, number | undefined> = c.plannedIntensityMultiplierByExercise;
+  const multiplier = info.category === 'warmup' && t.kind === 'hang'
+    ? c.plannedHangWarmupIntensityMultiplier
+    : exerciseMultipliers[item.exerciseId] ?? categoryMultipliers[info.category] ?? 1;
+  const plannedIntensity = intensity * multiplier;
+  const flu = fluFromSeconds(seconds, plannedIntensity, grip, item.edgeMm ?? info.edgeMm, ctx);
   return { flu, restricted: isRestricted(grip) ? flu : 0 };
 }
 

@@ -61,6 +61,21 @@
       0.8,
       1.4
     ],
+    "plannedClimbingOnHoldsFraction": 0.15,
+    "unmeasuredLoadIntensityFactor": 0.7,
+    "_plannedIntensityDoc": "Coaching estimates, not measured force: overrides apply to easy footwork drills, not all technique or recorded climbs.",
+    "plannedHangWarmupIntensityMultiplier": 0.5,
+    "plannedIntensityMultiplierByCategory": {
+      "technique": 0.2,
+      "climbing": 0.45,
+      "endurance": 0.65,
+      "warmup": 0.2,
+      "cooldown": 0.1
+    },
+    "plannedIntensityMultiplierByExercise": {
+      "tech_silent_feet": 0.07,
+      "tech_flag_drop_knee": 0.07
+    },
     "climbing": {
       "_doc": "Estimated minutes actually on holds. Used when no explicit estimate is logged.",
       "boulderAttemptMin": 0.4,

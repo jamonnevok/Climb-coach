@@ -9,7 +9,7 @@ import normsJson from './norms.json';
 import rulesJson from './adaptation-rules.json';
 import templatesJson from './plan-templates.json';
 import rehabJson from './rehab-protocols.json';
-import type { ExerciseDef, Grip, ItemRole, SessionKind } from '../data/schema';
+import type { BlockKind, ExerciseCategory, ExerciseDef, Grip, ItemRole, SessionKind, VenueType } from '../data/schema';
 
 export type Thresholds = typeof thresholdsJson;
 export const thresholds: Thresholds = thresholdsJson;
@@ -42,6 +42,7 @@ export type RxKey =
   | 'max_hang'
   | 'max_hang_open'
   | 'max_hang_maint'
+  | 'bodyweight_max_hang'
   | 'min_edge'
   | 'one_arm'
   | 'nohang'
@@ -88,6 +89,12 @@ export interface BlockTemplates {
 }
 
 export interface PlanTemplates {
+  sessionCaps: { main: number; accessory: number };
+  venueExerciseSubstitutions: Partial<Record<VenueType, Record<string, string>>>;
+  venueExercisePreparationSeconds: Partial<Record<VenueType, Partial<Record<ExerciseCategory, number>>>>;
+  venueExerciseTransitionSeconds: Partial<Record<VenueType, number>>;
+  venueComplements: Partial<Record<VenueType, TemplateItem[]>>;
+  kilterHangboardByBlock: Partial<Record<BlockKind, TemplateItem[]>>;
   testSessions: { a: SessionTemplate; b: SessionTemplate };
   prehab: SessionTemplate;
   outdoor: SessionTemplate;

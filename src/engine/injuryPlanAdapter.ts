@@ -9,12 +9,16 @@ import type {
   FingerIntensity,
   PlannedItem,
   PlannedSession,
+  VenueEquipment,
+  VenueType,
 } from '../data/schema';
 import type { Library } from './library';
 import { estimatePlannedSession, type LoadContext } from './load';
 import { refreshSession } from './planOps';
+import { estimatedItemSeconds, estimatedSessionDurationMin } from './sessionTiming';
 import type { CombinedInjuryConstraint } from './injuryConstraints';
 import type { WeaknessRanking } from './assessment';
+import { capSessionItems, exerciseSupportsVenue } from './sessionConstraints';
 
 export type InjuryItemAction = 'keep' | 'modify' | 'remove' | 'add';
 
@@ -38,6 +42,8 @@ export interface InjuryAdaptationOptions {
   recoveryWorkIndex?: number;
   allowAdditionalPulling?: boolean;
   maxSessionFingerLoad?: number;
+  venueType?: VenueType;
+  venueEquipment?: VenueEquipment[];
 }
 
 const RECOVERY_LOAD_NOTE =
@@ -90,16 +96,6 @@ function copyItems(items: PlannedItem[]): PlannedItem[] {
   }));
 }
 
-function estimatedItemSeconds(item: PlannedItem): number {
-  const timer = item.timer;
-  if (timer.totalS !== undefined) return timer.totalS;
-  return (
-    timer.sets * timer.reps * timer.workS +
-    timer.sets * Math.max(0, timer.reps - 1) * timer.restS +
-    Math.max(0, timer.sets - 1) * timer.setRestS
-  );
-}
-
 function itemForExercise(
   session: PlannedSession,
   exercise: ExerciseDef,
@@ -114,6 +110,7 @@ function itemForExercise(
     load: { mode: exercise.loadMode, value: null },
     grip: exercise.defaultGrip,
     edgeMm: exercise.edgeMm,
+    priority: recovery ? 0 : 99,
     ...(loadRequired
       ? {
           notes: recovery
@@ -146,9 +143,12 @@ function safeToAdd(
   item: PlannedItem,
   constraint: CombinedInjuryConstraint,
   lib: Library,
+  venueType?: VenueType,
+  venueEquipment?: VenueEquipment[],
 ): boolean {
   const exercise = lib.get(item.exerciseId);
   if (!exercise) return false;
+  if (venueType && !exerciseSupportsVenue(exercise, venueType, venueEquipment)) return false;
   const prescribedRecovery = constraint.recoveryExerciseIds.includes(exercise.id);
   if (constraint.severity === 'stop' && exercise.fingerIntensity !== 'none') return false;
   if (!constraint.allowClimbing && isClimbingExercise(exercise)) return false;
@@ -180,9 +180,19 @@ function decisionFor(
   item: PlannedItem,
   ex: ExerciseDef,
   c: CombinedInjuryConstraint,
+  venueType?: VenueType,
+  venueEquipment?: VenueEquipment[],
 ): InjuryItemDecision {
   const grip = itemGrip(item, ex);
   const prescribedRecovery = c.recoveryExerciseIds.includes(ex.id);
+
+  if (venueType && !exerciseSupportsVenue(ex, venueType, venueEquipment)) {
+    return {
+      exerciseId: item.exerciseId,
+      action: 'remove',
+      reason: `This exercise requires equipment not available at the ${venueType.replace('_', ' ')} venue.`,
+    };
+  }
 
   if (
     c.severity === 'stop' &&
@@ -371,6 +381,7 @@ export function adaptSessionForInjuries(
   };
   const source: PlannedSession = {
     ...session,
+    estDurationMin: estimatedSessionDurationMin(baseline.items, lib, session.venueType),
     title: baseline.title,
     items: copyItems(baseline.items),
   };
@@ -396,6 +407,8 @@ export function adaptSessionForInjuries(
       item,
       ex,
       constraint,
+      session.venueType ?? options.venueType,
+      session.venueEquipment ?? options.venueEquipment,
     );
 
     decisions.push(d);
@@ -415,7 +428,7 @@ export function adaptSessionForInjuries(
   const present = new Set(items.map((item) => item.exerciseId));
   let remainingSeconds = Math.max(
     0,
-    source.estDurationMin * 60 - items.reduce((sum, item) => sum + estimatedItemSeconds(item), 0),
+    source.estDurationMin * 60 - items.reduce((sum, item) => sum + estimatedItemSeconds(item, lib, source.venueType), 0),
   );
   let insertedRecoveryLoading = false;
   const addIfSafeAndFits = (
@@ -426,14 +439,46 @@ export function adaptSessionForInjuries(
     const exercise = lib.get(exerciseId);
     if (!exercise) return false;
     const item = itemForExercise(source, exercise, recovery);
-    if (!safeToAdd(item, constraint, lib)) return false;
-    const seconds = estimatedItemSeconds(item);
-    if (seconds > remainingSeconds) return false;
-    const fingerLoad = estimatePlannedSession(
-      { ...source, items: [...items, item] },
-      ctx,
-    ).fingerLoad;
-    if (fingerLoad > (options.maxSessionFingerLoad ?? Number.POSITIVE_INFINITY)) return false;
+    if (!safeToAdd(
+      item,
+      constraint,
+      lib,
+      session.venueType ?? options.venueType,
+      session.venueEquipment ?? options.venueEquipment,
+    )) return false;
+    const seconds = estimatedItemSeconds(item, lib, source.venueType);
+    const maxFingerLoad = options.maxSessionFingerLoad ?? Number.POSITIVE_INFINITY;
+    const recoveryIds = new Set(constraint.recoveryExerciseIds);
+    const removeForRecovery = (): boolean => {
+      const candidates = items
+        .map((current, index) => ({ current, index }))
+        .filter(({ current }) =>
+          !recoveryIds.has(current.exerciseId) &&
+          current.role !== 'warmup' &&
+          current.role !== 'cooldown',
+        )
+        .sort((a, b) => (b.current.priority ?? 3) - (a.current.priority ?? 3) || b.index - a.index);
+      const discarded = candidates[0]?.current;
+      if (!discarded) return false;
+      const index = items.indexOf(discarded);
+      items.splice(index, 1);
+      present.delete(discarded.exerciseId);
+      remainingSeconds += estimatedItemSeconds(discarded, lib, source.venueType);
+      removed = true;
+      decisions.push({
+        exerciseId: discarded.exerciseId,
+        action: 'remove',
+        reason: 'Removed lower-priority normal work to preserve prescribed recovery work.',
+      });
+      return true;
+    };
+    const candidateLoad = () => estimatePlannedSession({ ...source, items: [...items, item] }, ctx).fingerLoad;
+    while (
+      recovery &&
+      (seconds > remainingSeconds || candidateLoad() > maxFingerLoad) &&
+      removeForRecovery()
+    ) {}
+    if (seconds > remainingSeconds || candidateLoad() > maxFingerLoad) return false;
     items.push(item);
     present.add(exerciseId);
     remainingSeconds -= seconds;
@@ -482,6 +527,19 @@ export function adaptSessionForInjuries(
     }
   }
 
+  const protectedItemIds = new Set(
+    items
+      .filter((item) => constraint.recoveryExerciseIds.includes(item.exerciseId))
+      .map((item) => item.id),
+  );
+  const cappedItems = capSessionItems(items, protectedItemIds);
+  for (const dropped of items.filter((item) => !cappedItems.some((kept) => kept.id === item.id))) {
+    decisions.push({
+      exerciseId: dropped.exerciseId,
+      action: 'remove',
+      reason: 'Dropped as the lowest-priority item to keep the configured session cap.',
+    });
+  }
   const changed = decisions.some((decision) => decision.action !== 'keep');
 
   if (!changed) {
@@ -505,8 +563,8 @@ export function adaptSessionForInjuries(
   const refreshed = refreshSession(
     {
       ...source,
-      title: titleFromContents(items, lib),
-      items,
+      title: titleFromContents(cappedItems, lib),
+      items: cappedItems,
       injuryAdapted: true,
       injuryBaseline: {
         title: baseline.title,

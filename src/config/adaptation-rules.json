@@ -80,7 +80,7 @@
     "cycle": [
       { "kind": "strength", "weeks": 5 },
       { "kind": "power", "weeks": 4 },
-      { "kind": "performance", "weeks": 5 }
+      { "kind": "performance", "weeks": 3 }
     ],
     "defaultHorizonWeeks": 26,
     "taperWeeks": 1,

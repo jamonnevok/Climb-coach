@@ -6,7 +6,7 @@ import { reconcilePlanForInjuries } from '../src/engine/injuryPlanReconciler';
 import { estimatePlannedSession } from '../src/engine/load';
 import { addItem, allSessions, removeItem, swapExercise, updateItem } from '../src/engine/planOps';
 import { generatePlan } from '../src/engine/planGenerator';
-import { genInput, TODAY } from './fixtures';
+import { BENCHMARKS, genInput, settings, TODAY } from './fixtures';
 import { addDays } from '../src/lib/dates';
 
 const input = genInput();
@@ -85,6 +85,46 @@ function addTestSessions(plan: Plan) {
 }
 
 describe('injury plan reconciler', () => {
+  it('keeps recovery loading on a compatible venue and within the exercise caps', () => {
+    const venueInput = genInput({}, BENCHMARKS, settings({
+      preferredDays: [1, 3, 5],
+      trainingDayVenues: [
+        { day: 1, venue: 'kilter', equipment: ['kilter', 'hangboard'] },
+        { day: 3, venue: 'climbing_gym', equipment: ['wall', 'climbing_wall', 'rope'] },
+        { day: 5, venue: 'strength_gym', equipment: ['hangboard', 'weights', 'no_hang_device', 'loading_pin', 'pullup_bar', 'pulley', 'tindeq', 'band'] },
+      ],
+    }));
+    const plan = generatePlan(venueInput);
+    const stageTwo = combineInjuryConstraints([constraintForInjury(pulley(2))!])!;
+    const reconciled = reconcilePlanForInjuries(plan, stageTwo, TODAY, lib, ctx).plan;
+    const sessions = allSessions(reconciled);
+    const recoverySessions = sessions.filter((session) =>
+      session.items.some((planned) => planned.exerciseId === 'pulley_rehab_nohang_iso'),
+    );
+
+    expect(recoverySessions.length).toBeGreaterThan(0);
+    expect(recoverySessions.every((session) => session.venueType === 'strength_gym')).toBe(true);
+    for (const recoveryExerciseId of stageTwo.recoveryExerciseIds) {
+      expect(sessions.some((session) => session.items.some((planned) => planned.exerciseId === recoveryExerciseId))).toBe(true);
+    }
+    for (const session of sessions) {
+      expect(session.items.filter((planned) => planned.role === 'main').length).toBeLessThanOrEqual(2);
+      expect(session.items.filter((planned) => planned.role === 'accessory' || planned.role === 'prehab').length)
+        .toBeLessThanOrEqual(2);
+      if (session.venueType === 'strength_gym') {
+        expect(session.items.every((planned) => !['climbing', 'power', 'endurance', 'technique'].includes(lib.get(planned.exerciseId)?.category ?? ''))).toBe(true);
+      }
+    }
+    for (const week of reconciled.weeks) {
+      expect(week.caps!.estFinger).toBeLessThanOrEqual(week.caps!.finger + 0.05);
+      expect(week.caps!.estRestricted).toBeLessThanOrEqual(week.caps!.restricted + 0.05);
+    }
+    const recoveryDates = recoverySessions.map((session) => session.date).sort();
+    for (let index = 1; index < recoveryDates.length; index += 1) {
+      expect(recoveryDates[index] >= addDays(recoveryDates[index - 1], 2)).toBe(true);
+    }
+  });
+
   it('is idempotent and preserves the unmodified baseline for stage relaxation', () => {
     const { plan, future } = addTestSessions(generatePlan(input));
     const stageOne = combineInjuryConstraints([constraintForInjury(pulley(1))!])!;
@@ -298,7 +338,7 @@ describe('injury plan reconciler', () => {
     const added = allSessions(withAdded).find((s) => s.id === future.id)!;
     const addedId = added.items.find((i) => i.exerciseId === 'extensor_band')!.id;
     expect(added.injuryBaseline?.items.some((i) => i.id === addedId)).toBe(true);
-    expect(allSessions(reconcilePlanForInjuries(withAdded, stageFour, TODAY, lib, ctx).plan).find((s) => s.id === future.id)?.items.some((i) => i.id === addedId)).toBe(true);
+    expect(allSessions(reconcilePlanForInjuries(withAdded, stageFour, TODAY, lib, ctx).plan).find((s) => s.id === future.id)?.items.some((i) => i.id === addedId)).toBe(false);
 
     const withoutPull = removeItem(adapted, future.id, 'source-pull', lib, ctx).plan;
     expect(allSessions(withoutPull).find((s) => s.id === future.id)?.injuryBaseline?.items.some((i) => i.id === 'source-pull')).toBe(false);

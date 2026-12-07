@@ -12,7 +12,7 @@
  */
 import type { ISODate, ISODateTime } from '../lib/dates';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /* ------------------------------------------------------------------ */
 /* Base                                                                */
@@ -87,6 +87,22 @@ export interface ProfileEntry extends BaseRecord {
 }
 
 export type TrainingMode = 'normal' | 'low_capacity' | 'newborn' | 'return_ramp';
+export type VenueType = 'any' | 'kilter' | 'climbing_gym' | 'strength_gym' | 'home_hangboard' | 'outdoor';
+export type VenueEquipment =
+  | 'band'
+  | 'campus_board'
+  | 'climbing_wall'
+  | 'hangboard'
+  | 'kilter'
+  | 'loading_pin'
+  | 'no_hang_device'
+  | 'pulley'
+  | 'pullup_bar'
+  | 'rope'
+  | 'spray_wall'
+  | 'tindeq'
+  | 'wall'
+  | 'weights';
 
 export interface ColdStartSeed {
   /** Typical week over the last 4 weeks, entered at onboarding. */
@@ -109,10 +125,13 @@ export interface ReminderSettings {
 /** Singleton: id = 'settings'. */
 export interface Settings extends BaseRecord {
   sessionsPerWeek: number;
+  performanceBlockWeeks: number;
   weekdaySessionMin: number;
   weekendSessionMin: number;
   /** Preferred training weekdays, 0 = Monday. */
   preferredDays: number[];
+  /** Optional venue and available equipment for each preferred weekday; missing entries retain legacy any-venue behavior. */
+  trainingDayVenues: { day: number; venue: VenueType; equipment: VenueEquipment[] }[];
   /** Recurring unavailable weekdays, 0 = Monday. */
   unavailableWeekdays: number[];
   theme: 'dark' | 'light';
@@ -328,6 +347,8 @@ export interface PlannedItem {
   edgeMm?: number;
   rpeTarget?: number;
   notes?: string;
+  /** Original template priority; lower values are kept when a configured cap trims a session. */
+  priority?: number;
 }
 
 export type PlannedStatus = 'planned' | 'done' | 'missed' | 'dropped' | 'moved';
@@ -343,6 +364,8 @@ export interface PlannedSession {
   /** Estimated finger-load units (see engine/load.ts). */
   estFingerLoad: number;
   location: 'home' | 'gym' | 'outdoor';
+  venueType?: VenueType;
+  venueEquipment?: VenueEquipment[];
   items: PlannedItem[];
   /** Unadapted source prescription retained so active injury effects can be recomputed. */
   injuryBaseline?: { title: string; items: PlannedItem[] };

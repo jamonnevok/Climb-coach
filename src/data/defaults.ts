@@ -7,9 +7,28 @@ import {
   type Settings,
   type Snapshot,
   type StoreMap,
+  type VenueEquipment,
+  type VenueType,
 } from './schema';
 
 export const SETTINGS_ID = 'settings';
+
+export function defaultVenueEquipment(venue: VenueType): VenueEquipment[] {
+  switch (venue) {
+    case 'kilter':
+      return ['kilter', 'hangboard'];
+    case 'climbing_gym':
+      return ['wall', 'climbing_wall', 'rope'];
+    case 'strength_gym':
+      return ['hangboard', 'weights', 'no_hang_device', 'loading_pin', 'pullup_bar', 'pulley', 'tindeq', 'band'];
+    case 'home_hangboard':
+      return ['hangboard', 'pullup_bar', 'band'];
+    case 'outdoor':
+      return ['rope'];
+    case 'any':
+      return [];
+  }
+}
 
 export function defaultSettings(now: Date = new Date()): Settings {
   const ts = nowISO(now);
@@ -18,9 +37,11 @@ export function defaultSettings(now: Date = new Date()): Settings {
     createdAt: ts,
     updatedAt: ts,
     sessionsPerWeek: 3,
+    performanceBlockWeeks: 3,
     weekdaySessionMin: 90,
     weekendSessionMin: 180,
     preferredDays: [1, 3, 5], // Tue, Thu, Sat
+    trainingDayVenues: [],
     unavailableWeekdays: [],
     theme: 'dark',
     accent: '#22d3ee',

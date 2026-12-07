@@ -99,6 +99,43 @@ describe('services end-to-end', () => {
     expect(regeneratedMh.load.value).toBe(prog[0].payload.value as number);
   });
 
+  it('regenerates after plan-preference changes without losing completed sessions or logs', async () => {
+    const { svc } = await seeded();
+    const initial = await svc.generatePlan();
+    const completed = allSessions(initial).find((session) => session.status === 'planned' && session.kind !== 'prehab')!;
+    const log = await svc.saveSession({
+      date: completed.date,
+      startedAt: null,
+      kind: completed.kind,
+      plannedSessionId: completed.id,
+      durationMin: completed.estDurationMin,
+      sessionRPE: completed.estSessionRPE,
+      location: 'gym',
+      sets: [],
+      globalLoad: 0,
+      fingerLoad: 0,
+      restrictedGripLoad: 0,
+      source: 'guided',
+    });
+
+    await svc.updateSettings({
+      performanceBlockWeeks: 2,
+      trainingDayVenues: [
+        { day: 1, venue: 'kilter', equipment: ['kilter', 'hangboard'] },
+        { day: 3, venue: 'climbing_gym', equipment: ['wall', 'climbing_wall', 'rope'] },
+        { day: 5, venue: 'strength_gym', equipment: ['hangboard', 'weights', 'no_hang_device', 'loading_pin', 'pullup_bar', 'pulley', 'tindeq', 'band'] },
+      ],
+    });
+    const regenerated = await svc.generatePlan('Training preferences changed');
+    const preserved = allSessions(regenerated).find((session) => session.id === completed.id);
+    const { data } = await svc.derived();
+
+    expect(preserved?.status).toBe('done');
+    expect(preserved?.logId).toBe(log.id);
+    expect(data.sessions.some((session) => session.id === log.id)).toBe(true);
+    expect(regenerated.macro.some((block) => block.kind === 'performance' && block.weeks === 2)).toBe(true);
+  });
+
   it('rejecting a progression keeps the prescription through refresh and regeneration', async () => {
     const { svc, setNow } = await seeded();
     await svc.generatePlan();

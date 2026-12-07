@@ -3,12 +3,15 @@ import {
   computeACWR,
   computeSessionLoads,
   edgeFactor,
+  estimatePlannedSession,
   ewma,
   ewmaLambda,
   fingerCapsForWeek,
   fosterLoad,
+  plannedItemFingerLoad,
   projectACWR,
   relativeIntensity,
+  setFingerLoad,
   toDatedLoads,
   weekOnWeek,
   zoneFor,
@@ -18,12 +21,16 @@ import {
 } from '../src/engine/load';
 import { addDays } from '../src/lib/dates';
 import { gradeDelta, shiftGrade } from '../src/lib/grades';
-import type { ClimbLog, ColdStartSeed, SessionLog, SetLog } from '../src/data/schema';
+import type { ClimbLog, ColdStartSeed, PlannedItem, SessionLog, SetLog } from '../src/data/schema';
 
 const EX: Record<string, ExerciseFingerInfo> = {
   max_hang: { category: 'finger', fingerIntensity: 'max', defaultGrip: 'half_crimp', edgeMm: 20 },
   pullup: { category: 'pull', fingerIntensity: 'none' },
   pocket_hang: { category: 'finger', fingerIntensity: 'high', defaultGrip: 'pocket_2f_middle', edgeMm: 20 },
+  technique_climb: { category: 'technique', fingerIntensity: 'high', defaultGrip: 'half_crimp', edgeMm: 20 },
+  tech_silent_feet: { category: 'technique', fingerIntensity: 'moderate', defaultGrip: 'mixed' },
+  board_climb: { category: 'power', fingerIntensity: 'max', defaultGrip: 'half_crimp', edgeMm: 20 },
+  easy_route_climb: { category: 'climbing', fingerIntensity: 'low', defaultGrip: 'half_crimp', edgeMm: 20 },
 };
 
 const ctx: LoadContext = {
@@ -41,6 +48,20 @@ const set = (p: Partial<SetLog>): SetLog => ({
 const session = (p: Partial<SessionLog>): SessionLog => ({
   id: 'x', createdAt: '', updatedAt: '', date: '2026-11-20', startedAt: null, kind: 'training', durationMin: 90,
   sessionRPE: 7, location: 'home', sets: [], globalLoad: 0, fingerLoad: 0, restrictedGripLoad: 0, source: 'manual', ...p,
+});
+
+const plannedItem = (
+  exerciseId: string,
+  timer: PlannedItem['timer'],
+  load: PlannedItem['load'],
+): PlannedItem => ({
+  id: exerciseId,
+  exerciseId,
+  role: 'main',
+  timer,
+  load,
+  grip: 'half_crimp',
+  edgeMm: 20,
 });
 
 const climb = (p: Partial<ClimbLog>): ClimbLog => ({
@@ -92,6 +113,48 @@ describe('finger load index', () => {
     close(relativeIntensity({ mode: 'removed_kg', value: 24 }, 'both', EX.max_hang, ctx), 0.5);
     close(relativeIntensity({ mode: 'target_force_kg', value: 40 }, 'left', EX.max_hang, ctx), 0.8);
     close(relativeIntensity({ mode: 'percent_bw', value: 0 }, 'both', EX.max_hang, ctx), 0.74);
+  });
+
+  it('planned easy technique is lighter than board climbing, and hangboard plus board is heaviest', () => {
+    const climbingTimer = { kind: 'countdown' as const, sets: 1, reps: 1, workS: 0, restS: 0, setRestS: 0, totalS: 600 };
+    const technique = plannedItem('technique_climb', climbingTimer, { mode: 'grade', value: null });
+    const easyRoute = plannedItem('easy_route_climb', climbingTimer, { mode: 'grade', value: null });
+    const board = plannedItem('board_climb', climbingTimer, { mode: 'grade', value: null });
+    const hang = plannedItem('max_hang', { kind: 'hang', sets: 3, reps: 1, workS: 10, restS: 0, setRestS: 180 }, { mode: 'bodyweight', value: null });
+    const shortenedBoard = plannedItem('board_climb', { ...climbingTimer, totalS: 570 }, { mode: 'grade', value: null });
+    const techniqueFlu = plannedItemFingerLoad(technique, ctx).flu;
+    const easyRouteFlu = plannedItemFingerLoad(easyRoute, ctx).flu;
+    const boardFlu = plannedItemFingerLoad(board, ctx).flu;
+    const combinedFlu = plannedItemFingerLoad(hang, ctx).flu + plannedItemFingerLoad(shortenedBoard, ctx).flu;
+
+    expect(techniqueFlu).toBeLessThan(boardFlu);
+    expect(easyRouteFlu).toBeLessThan(boardFlu);
+    expect(boardFlu).toBeLessThan(combinedFlu);
+  });
+
+  it('estimates unmeasured hangboard load conservatively instead of as zero', () => {
+    const unmeasuredHang = plannedItem(
+      'max_hang',
+      { kind: 'hang', sets: 1, reps: 1, workS: 10, restS: 0, setRestS: 0 },
+      { mode: 'added_kg', value: null },
+    );
+    expect(plannedItemFingerLoad(unmeasuredHang, ctx).flu).toBeCloseTo(0.7);
+  });
+
+  it('estimates equal-duration max-hang sessions at least twice as high as easy technique', () => {
+    const hang = plannedItem('max_hang', { kind: 'hang', sets: 3, reps: 1, workS: 10, restS: 0, setRestS: 180 }, { mode: 'added_kg', value: 26 });
+    const technique = plannedItem('tech_silent_feet', { kind: 'countdown', sets: 1, reps: 1, workS: 0, restS: 0, setRestS: 0, totalS: 2100 }, { mode: 'grade', value: null });
+    const sessionEstimate = (item: PlannedItem) => estimatePlannedSession({ items: [item], estDurationMin: 60, estSessionRPE: 7 }, ctx).fingerLoad;
+    expect(sessionEstimate(hang)).toBeGreaterThanOrEqual(2 * sessionEstimate(technique));
+  });
+
+  it('uses the same finger-contact scale as logged work, independently of rest duration', () => {
+    const timer = { kind: 'reps' as const, sets: 4, reps: 3, workS: 24, restS: 180, setRestS: 240 };
+    const board = plannedItem('board_climb', timer, { mode: 'grade', value: null });
+    const logged = setFingerLoad(set({ exerciseId: 'board_climb', reps: 3, workS: 24, load: { mode: 'grade', value: null } }), ctx).flu * 4;
+    expect(plannedItemFingerLoad(board, ctx).flu).toBeCloseTo(logged);
+    expect(plannedItemFingerLoad({ ...board, timer: { ...timer, restS: 300, setRestS: 360 } }, ctx).flu)
+      .toBeCloseTo(logged);
   });
 
   it('smaller edges weigh more (sqrt rule, clamped)', () => {

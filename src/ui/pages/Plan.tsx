@@ -5,7 +5,7 @@
  */
 import { useMemo, useState } from 'react';
 import { addDays, startOfWeek, type ISODate } from '../../lib/dates';
-import type { ExerciseDef, Plan, PlannedItem, PlannedSession, PlanWeek } from '../../data/schema';
+import type { ExerciseDef, Plan, PlannedItem, PlannedSession, PlanWeek, VenueType } from '../../data/schema';
 import { effectiveInjuryConstraint } from '../../engine/injuryConstraints';
 import { addItem, findSession, moveSession, removeItem, swapExercise, toggleDayFlag, updateItem } from '../../engine/planOps';
 import type { RuleViolation } from '../../engine/planRules';
@@ -14,6 +14,14 @@ import { navigate } from '../router';
 import { BLOCK_COLORS, BLOCK_LABELS, RECOVERY_BADGE_CLASS, SESSION_KIND_LABELS, fmtDate, fmtDay, fmtLoad, fmtNum, fmtTimer, GRIP_LABELS } from '../format';
 import { Badge, Button, Card, Empty, EvidenceBadge, Field, NumberInput, ReferenceList, Section, Sheet, Stepper, confirmAction } from '../components/ui';
 import { LineChart } from '../components/charts';
+
+const VENUE_LABELS: Partial<Record<VenueType, string>> = {
+  kilter: 'Kilter / board',
+  climbing_gym: 'Climbing gym',
+  strength_gym: 'Strength gym',
+  home_hangboard: 'Home + hangboard',
+  outdoor: 'Outdoor',
+};
 
 /* ---------------- Macro ---------------- */
 
@@ -333,6 +341,7 @@ function WeekBoard({ week, plan, onPlan, onOpen }: { week: PlanWeek; plan: Plan;
                     <span className="flex items-center gap-2 font-medium">
                       {s.title}
                       {s.injuryAdapted && <Badge cls={RECOVERY_BADGE_CLASS}>Recovery</Badge>}
+                      {s.venueType && s.venueType !== 'any' && <Badge>{VENUE_LABELS[s.venueType] ?? s.venueType}</Badge>}
                     </span>
                     <span className="flex items-center gap-2 shrink-0">
                       <span className="text-xs text-muted">{s.estDurationMin}′</span>

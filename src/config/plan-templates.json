@@ -1,5 +1,55 @@
 {
  "_doc": "Session templates per block kind and sessions/week. Item fields: ex = exercise id; role; sets/reps/totalS overrides; rx = load prescription key (see planGenerator.ts PRESCRIPTIONS); priority (1 = keep, higher = trimmed first when a cap is exceeded); fromWeek (0-based week index in block); weakness (only included if that domain is in the top-3 weaknesses); requires ('tindeq'). Sessions are listed in order of importance: the LAST one is replaced first by an outdoor day.",
+ "sessionCaps": {
+  "main": 2,
+  "accessory": 2
+ },
+ "venueExerciseSubstitutions": {
+  "kilter": { "board_power_moves": "board_power_attempts" }
+ },
+ "_venuePreparationDoc": "Strength-gym estimates include exercise-specific warm-up sets, equipment setup, and transitions in addition to the item timers.",
+ "venueExercisePreparationSeconds": {
+  "strength_gym": { "finger": 420, "pull": 600, "core": 180, "antagonist": 120 }
+ },
+ "venueExerciseTransitionSeconds": { "strength_gym": 90 },
+ "venueComplements": {
+  "strength_gym": [
+   { "ex": "weighted_pullup", "role": "main", "priority": 1 },
+   { "ex": "front_lever_prog", "role": "accessory", "priority": 1 },
+   { "ex": "antagonist_push", "role": "accessory", "priority": 1 }
+  ]
+ },
+ "kilterHangboardByBlock": {
+  "strength": [
+   { "ex": "max_hang_20_hc", "role": "main", "sets": 2, "rx": "max_hang" },
+   { "ex": "max_hang_20_bw_hc", "role": "main", "sets": 2, "rx": "bodyweight_max_hang" }
+  ],
+  "power": [
+   { "ex": "max_hang_20_hc", "role": "main", "sets": 2, "rx": "max_hang" },
+   { "ex": "max_hang_20_bw_hc", "role": "main", "sets": 2, "rx": "bodyweight_max_hang" }
+  ],
+  "power_endurance": [
+   { "ex": "repeaters_7_3", "role": "main", "sets": 2, "rx": "repeaters" },
+   { "ex": "max_hang_20_bw_hc", "role": "main", "sets": 2, "rx": "bodyweight_max_hang" }
+  ],
+  "performance": [
+   { "ex": "repeaters_7_3", "role": "main", "sets": 1, "rx": "repeaters" },
+   { "ex": "max_hang_20_bw_hc", "role": "main", "sets": 1, "rx": "bodyweight_max_hang" }
+  ],
+  "projecting": [
+   { "ex": "repeaters_7_3", "role": "main", "sets": 1, "rx": "repeaters" },
+   { "ex": "max_hang_20_bw_hc", "role": "main", "sets": 1, "rx": "bodyweight_max_hang" }
+  ],
+  "taper": [
+   { "ex": "max_hang_20_bw_hc", "role": "main", "sets": 1, "rx": "bodyweight_max_hang" }
+  ],
+  "maintenance": [
+   { "ex": "max_hang_20_bw_hc", "role": "main", "sets": 2, "rx": "bodyweight_max_hang" }
+  ],
+  "return_ramp": [
+   { "ex": "max_hang_20_bw_hc", "role": "main", "sets": 1, "rx": "bodyweight_max_hang" }
+  ]
+ },
  "testSessions": {
   "a": {
    "id": "test_a",

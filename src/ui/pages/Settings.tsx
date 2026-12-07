@@ -6,7 +6,8 @@
 import { useState } from 'react';
 import { exerciseLibrary } from '../../config';
 import { SCHEMA_VERSION } from '../../data/schema';
-import type { CustomExercise, ExerciseCategory, FingerIntensity, Grip, LoadMode, ProfileEntry, QuestionId, Scale5, TimerKind, TrainingMode } from '../../data/schema';
+import type { CustomExercise, ExerciseCategory, FingerIntensity, Grip, LoadMode, ProfileEntry, QuestionId, Scale5, TimerKind, TrainingMode, VenueEquipment, VenueType } from '../../data/schema';
+import { defaultVenueEquipment } from '../../data/defaults';
 import { QUESTIONS, QUESTIONNAIRE_DEFAULTS } from '../../engine/assessment';
 import { buildColdStartSeed, SUGGESTED_COLD_START, validateColdStart, type ColdStartInput } from '../../engine/coldStart';
 import { FONT_GRADES, SPORT_GRADES } from '../../lib/grades';
@@ -18,6 +19,22 @@ import { TindeqConnect } from './Session';
 import { DataSection } from './settings/DataSection';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const VENUES: { value: VenueType; label: string }[] = [
+  { value: 'any', label: 'Any venue' },
+  { value: 'kilter', label: 'Kilter / board' },
+  { value: 'climbing_gym', label: 'Climbing gym' },
+  { value: 'strength_gym', label: 'Strength gym + hangboard' },
+  { value: 'home_hangboard', label: 'Home + hangboard' },
+  { value: 'outdoor', label: 'Outdoor' },
+];
+const VENUE_EQUIPMENT_TOGGLES: Partial<Record<VenueType, { equipment: VenueEquipment; label: string }[]>> = {
+  kilter: [{ equipment: 'hangboard', label: 'Hangboard available' }],
+  climbing_gym: [
+    { equipment: 'kilter', label: 'Board available' },
+    { equipment: 'hangboard', label: 'Hangboard available' },
+  ],
+  home_hangboard: [{ equipment: 'weights', label: 'Weights available' }],
+};
 
 function DayPicker({ value, onChange }: { value: number[]; onChange: (v: number[]) => void }) {
   return (
@@ -308,6 +325,38 @@ export function SettingsPage() {
       if (v) await requestPermission();
       await svc.updateSettings({ reminders: { ...s.reminders, [k]: v } });
     }, 'Saved');
+  const savePlanPreference = (
+    patch: Parameters<typeof svc.updateSettings>[0],
+    reason: string,
+  ) => void run(async () => {
+    await svc.updateSettings(patch);
+    if (d.plan && confirmAction('Regenerate the plan with this training preference? Completed sessions and plan history will be kept.')) {
+      await svc.generatePlan(reason);
+    }
+  }, 'Training preference saved');
+  const setDayVenue = (day: number, venue: VenueType) => {
+    const venues = s.trainingDayVenues.filter((entry) => entry.day !== day);
+    savePlanPreference(
+      { trainingDayVenues: [...venues, { day, venue, equipment: defaultVenueEquipment(venue) }].sort((a, b) => a.day - b.day) },
+      'Training venues changed',
+    );
+  };
+  const setDayEquipment = (day: number, equipment: VenueEquipment, enabled: boolean) => {
+    const current = s.trainingDayVenues.find((entry) => entry.day === day);
+    if (!current) return;
+    const available = current.equipment ?? defaultVenueEquipment(current.venue);
+    const nextEquipment = enabled
+      ? [...new Set([...available, equipment])]
+      : available.filter((item) => item !== equipment);
+    savePlanPreference(
+      {
+        trainingDayVenues: s.trainingDayVenues.map((entry) =>
+          entry.day === day ? { ...entry, equipment: nextEquipment } : entry,
+        ),
+      },
+      'Training venue equipment changed',
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -361,6 +410,14 @@ export function SettingsPage() {
 
       <Section title="Training">
         <Card className="space-y-4">
+          <Field label="Performance block length (weeks)" hint="Applies to future plans. The 3-week default is shorter than the previous 5-week block and keeps a final deload/re-test week.">
+            <Stepper
+              value={s.performanceBlockWeeks}
+              onChange={(v) => savePlanPreference({ performanceBlockWeeks: v }, 'Performance block length changed')}
+              min={1}
+              max={4}
+            />
+          </Field>
           <Field label="Sessions per week">
             <Stepper value={s.sessionsPerWeek} onChange={(v) => void run(() => svc.updateSettings({ sessionsPerWeek: v }))} min={1} max={4} />
           </Field>
@@ -370,6 +427,36 @@ export function SettingsPage() {
           <Field label="Never available">
             <DayPicker value={s.unavailableWeekdays} onChange={(v) => void run(() => svc.updateSettings({ unavailableWeekdays: v }))} />
           </Field>
+          {s.preferredDays.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-sm text-muted">Venue for each preferred day</div>
+              {s.preferredDays.map((day) => {
+                const entry = s.trainingDayVenues.find((item) => item.day === day);
+                const venue = entry?.venue ?? 'any';
+                const equipment = entry?.equipment ?? defaultVenueEquipment(venue);
+                return (
+                  <div key={day} className="space-y-2">
+                    <Field label={DAYS[day]}>
+                      <select value={venue} onChange={(e) => setDayVenue(day, e.target.value as VenueType)}>
+                        {VENUES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                      </select>
+                    </Field>
+                    {VENUE_EQUIPMENT_TOGGLES[venue]?.map((toggle) => (
+                      <label key={toggle.equipment} className="flex items-center gap-2 text-sm text-muted">
+                        <input
+                          type="checkbox"
+                          checked={equipment.includes(toggle.equipment)}
+                          onChange={(e) => setDayEquipment(day, toggle.equipment, e.target.checked)}
+                        />
+                        {toggle.label}
+                      </label>
+                    ))}
+                  </div>
+                );
+              })}
+              <p className="text-xs text-muted">With venues selected, sessions stay on preferred days that support their exercises. Recovery rules take priority; any dropped session is explained in the plan notes.</p>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <Field label="Weekday session (min)">
               <NumberInput value={s.weekdaySessionMin} onChange={(v) => void run(() => svc.updateSettings({ weekdaySessionMin: v ?? 90 }))} step={5} />

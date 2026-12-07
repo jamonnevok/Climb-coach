@@ -9,6 +9,7 @@ import type { ExerciseDef, Plan, PlannedItem, PlannedSession, PlanVersion, PlanW
 import type { Library } from './library';
 import { estimatePlannedSession, type LoadContext } from './load';
 import { checkRules, maxIntensity, type RuleViolation } from './planRules';
+import { estimatedSessionDurationMin } from './sessionTiming';
 
 export interface OpResult {
   plan: Plan;
@@ -44,7 +45,7 @@ function mapSessions(plan: Plan, f: (s: PlannedSession, w: PlanWeek) => PlannedS
 export function refreshSession(s: PlannedSession, lib: Library, ctx: LoadContext): PlannedSession {
   const main = s.items.filter((i) => i.role !== 'warmup' && i.role !== 'cooldown');
   const fi = maxIntensity(main.map((i) => lib.get(i.exerciseId)?.fingerIntensity ?? 'none'));
-  const next = { ...s, fingerIntensity: fi };
+  const next = { ...s, fingerIntensity: fi, estDurationMin: estimatedSessionDurationMin(s.items, lib, s.venueType) };
   return { ...next, estFingerLoad: estimatePlannedSession(next, ctx).fingerLoad };
 }
 
