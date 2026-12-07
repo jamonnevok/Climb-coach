@@ -138,7 +138,7 @@ export function deloadSession(s: PlannedSession, lib: Library, ctx: LoadContext,
   const items = s.items
     .filter((i) => !drop.has(i.exerciseId))
     .map((i) => scaleItem(i, r.deload.volumeFactor, r.deload.intensityFactor, ctx.bodyMassKg));
-  return refreshSession({ ...s, items, title: s.title.includes('(deload)') ? s.title : `${s.title} (deload)`, estDurationMin: Math.round(s.estDurationMin * 0.7), estSessionRPE: Math.max(3, s.estSessionRPE - 2) }, lib, ctx);
+  return refreshSession({ ...s, items, fingerLoadFactor: (s.fingerLoadFactor ?? 1) * r.deload.volumeFactor, title: s.title.includes('(deload)') ? s.title : `${s.title} (deload)`, estDurationMin: Math.round(s.estDurationMin * 0.7), estSessionRPE: Math.max(3, s.estSessionRPE - 2) }, lib, ctx);
 }
 
 /** Scale volume (sets / duration) and intensity (load) of an item. Warm-up/cool-down untouched. */

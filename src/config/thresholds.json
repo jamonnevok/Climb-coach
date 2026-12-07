@@ -24,7 +24,25 @@
     "fingerFlagPct": 15,
     "fingerIncreaseCapPct": 10,
     "minBaselineForPctFlag": 20,
+    "minFingerBaselineForPctFlag": 2,
     "evidence": "coaching_practice"
+  },
+  "relativeFingerLoad": {
+    "_doc": "Relative coaching estimates, not measured finger force. Historical records are classified without rewriting them.",
+    "boardHangboard": 10,
+    "limitBouldering": 9,
+    "board": 8,
+    "climbing": 5,
+    "hangboard": 5,
+    "outdoor": 5,
+    "strength": 1,
+    "recovery": 0,
+    "recoveryLoading": 1,
+    "weeklyCap": 25,
+    "restrictedWeeklyCap": 5,
+    "kilterDisplayFactor": 0.5,
+    "seedPerFingerSession": { "low": 3, "moderate": 5, "high": 8, "max": 9, "none": 0 },
+    "feelingFactor": { "easier": 0.8, "expected": 1, "harder": 1.2 }
   },
   "fingerLoad": {
     "_doc": "Finger-load units (FLU) = seconds under finger load x relative intensity^exponent x grip factor x edge factor / 10. All factors are coaching-practice estimates, not validated measurements.",
@@ -61,21 +79,6 @@
       0.8,
       1.4
     ],
-    "plannedClimbingOnHoldsFraction": 0.15,
-    "unmeasuredLoadIntensityFactor": 0.7,
-    "_plannedIntensityDoc": "Coaching estimates, not measured force: overrides apply to easy footwork drills, not all technique or recorded climbs.",
-    "plannedHangWarmupIntensityMultiplier": 0.5,
-    "plannedIntensityMultiplierByCategory": {
-      "technique": 0.2,
-      "climbing": 0.45,
-      "endurance": 0.65,
-      "warmup": 0.2,
-      "cooldown": 0.1
-    },
-    "plannedIntensityMultiplierByExercise": {
-      "tech_silent_feet": 0.07,
-      "tech_flag_drop_knee": 0.07
-    },
     "climbing": {
       "_doc": "Estimated minutes actually on holds. Used when no explicit estimate is logged.",
       "boulderAttemptMin": 0.4,

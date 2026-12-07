@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { exerciseLibrary, planTemplates, references } from '../src/config';
 import { addDays, diffDays, weekdayIndex } from '../src/lib/dates';
 import { buildLibrary } from '../src/engine/library';
-import { estimatePlannedSession, plannedItemFingerLoad } from '../src/engine/load';
+import { estimatePlannedSession } from '../src/engine/load';
 import { estimateKilterLoad } from '../src/engine/kilterLoad';
 import {
   assignDays,
@@ -313,7 +313,7 @@ describe('generatePlan — variants', () => {
       expect(checkRules(week.sessions)).toEqual([]);
       if (week.index === 0) {
         expect(board.estFingerLoad).toBeGreaterThan(strength.estFingerLoad);
-        expect(strength.estFingerLoad).toBeGreaterThan(climbing.estFingerLoad);
+        expect(strength.estFingerLoad).toBe(climbing.estFingerLoad);
       }
       for (const session of sessions) {
         expect(session.items.filter((item) => item.role === 'main').length).toBeLessThanOrEqual(planTemplates.sessionCaps.main);
@@ -340,7 +340,7 @@ describe('generatePlan — variants', () => {
     expect(board.title).toBe('Board power');
   });
 
-  it('keeps the three-venue week on the calibrated FLU scale with realistic durations', () => {
+  it('keeps the three-venue week on the relative FLU scale with realistic durations', () => {
     const venueSettings = settings({
       preferredDays: [1, 3, 5],
       coldStart: { ...settings().coldStart!, fingerMinutesPerSession: 2.4 },
@@ -365,15 +365,11 @@ describe('generatePlan — variants', () => {
       kilter: { sourceKey: `climb-${index}`, isBenchmark: null, isMirror: null, isRepeat: false, isAscent: true },
     }));
     const imported = estimateKilterLoad(climbs, [], input.profile.gradeBoulderBoard);
-    const boardFlu = plannedItemFingerLoad(boardItem, input.ctx).flu;
-
     expect(imported.totalAttempts).toBe(attempts);
-    expect(boardFlu / imported.totalFlu).toBeGreaterThan(0.6);
-    expect(boardFlu / imported.totalFlu).toBeLessThan(1.4);
-    expect(board.estFingerLoad).toBeGreaterThan(strength.estFingerLoad);
-    expect(strength.estFingerLoad).toBeGreaterThanOrEqual(2 * technique.estFingerLoad);
-    expect(week.caps!.estFinger).toBeGreaterThanOrEqual(25);
-    expect(week.caps!.estFinger).toBeLessThanOrEqual(35);
+    expect(imported.totalFlu * 0.5).toBeGreaterThan(8);
+    expect(imported.totalFlu * 0.5).toBeLessThan(15);
+    expect([board.estFingerLoad, technique.estFingerLoad, strength.estFingerLoad]).toEqual([10, 5, 5]);
+    expect(week.caps!.estFinger).toBe(20);
     expect(week.caps!.estFinger).toBeLessThanOrEqual(week.caps!.finger);
     expect(board.estDurationMin).toBeGreaterThanOrEqual(60);
     expect(board.estDurationMin).toBeLessThanOrEqual(90);
@@ -381,18 +377,25 @@ describe('generatePlan — variants', () => {
     expect(strength.estDurationMin).toBeLessThanOrEqual(75);
     expect(technique.estDurationMin).toBeGreaterThanOrEqual(35);
     expect(technique.estDurationMin).toBeLessThanOrEqual(60);
+    const limit = { ...board, id: 'extra', items: [{ ...boardItem, id: 'limit', exerciseId: 'limit_bouldering' }] };
+    expect(estimatePlannedSession(limit, input.ctx).fingerLoad).toBe(9);
+    const withExtra = enforceCaps([...sessions, limit], 25, 100, lib, input.ctx);
+    expect(withExtra.notes.some((note) => note.startsWith('Finger-load cap'))).toBe(true);
+    expect(withExtra.sessions.reduce((sum, session) => sum + session.estFingerLoad, 0)).toBeLessThanOrEqual(25);
+    const doubledLimit = { ...limit, items: [limit.items[0], { ...limit.items[0], id: 'limit2' }] };
+    const trimmedDuplicate = enforceCaps([doubledLimit], 0, 100, lib, input.ctx);
+    expect(trimmedDuplicate.sessions[0].estFingerLoad).toBe(0);
     const tighter = enforceCaps([board], board.estFingerLoad - 0.5, 100, lib, input.ctx);
     const trimmedBoard = tighter.sessions[0];
     expect(trimmedBoard.estFingerLoad).toBeLessThanOrEqual(board.estFingerLoad - 0.5);
     expect(trimmedBoard.estDurationMin).toBeLessThan(board.estDurationMin);
     expect(trimmedBoard.estDurationMin).toBe(estimatedSessionDurationMin(trimmedBoard.items, lib, trimmedBoard.venueType));
-    expect(trimmedBoard.items.find((item) => item.exerciseId === 'max_hang_20_bw_hc')!.timer.sets)
-      .toBeLessThan(board.items.find((item) => item.exerciseId === 'max_hang_20_bw_hc')!.timer.sets);
+    expect(trimmedBoard.items.some((item) => item.exerciseId === 'max_hang_20_bw_hc')).toBe(false);
     expect(trimmedBoard.items.find((item) => item.exerciseId === 'board_power_attempts')!.timer)
       .toEqual(boardItem.timer);
   });
 
-  it('reduces Kilter hangboard volume before board volume when the weekly cap is exceeded', () => {
+  it('removes lower-priority Kilter work when the relative cap is exceeded', () => {
     const venueSettings = settings({
       preferredDays: [1, 3, 5],
       coldStart: { ...settings().coldStart!, fingerMinutesPerSession: 1, fingerIntensity: 'low' },
@@ -405,7 +408,7 @@ describe('generatePlan — variants', () => {
     const plan = generatePlan(genInput({}, BENCHMARKS, venueSettings));
     const week = plan.weeks[0];
     expect(week.caps!.estFinger).toBeLessThanOrEqual(week.caps!.finger + 0.05);
-    expect(week.notes?.some((note) => note.includes('Kilter hangboard volume is reduced before board volume'))).toBe(true);
+    expect(week.notes?.some((note) => note.startsWith('Finger-load cap'))).toBe(true);
     const board = mainSessions(week.sessions).find((session) => weekdayIndex(session.date) === 1)!;
     expect(board.estDurationMin).toBe(estimatedSessionDurationMin(board.items, lib, board.venueType));
     const hasHangboardMain = board.items.some((item) =>

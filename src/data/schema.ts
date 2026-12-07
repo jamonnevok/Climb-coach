@@ -366,6 +366,8 @@ export interface PlannedSession {
   location: 'home' | 'gym' | 'outdoor';
   venueType?: VenueType;
   venueEquipment?: VenueEquipment[];
+  /** Relative-load multiplier for deloads. */
+  fingerLoadFactor?: number;
   items: PlannedItem[];
   /** Unadapted source prescription retained so active injury effects can be recomputed. */
   injuryBaseline?: { title: string; items: PlannedItem[] };
@@ -458,6 +460,11 @@ export interface SessionLog extends BaseRecord {
   fingerLoad: number;
   restrictedGripLoad: number;
   source: 'guided' | 'manual' | 'quick';
+  /** Optional post-session review and relative-load snapshot; absent in historical records. */
+  review?: { feeling?: 'easier' | 'expected' | 'harder'; fingers?: 'fresh' | 'normal' | 'tender' };
+  relativeFingerLoadBase?: number;
+  relativeRestrictedLoadBase?: number;
+  relativeLoadManual?: boolean;
   otherSportName?: string;
   notes?: string;
 }

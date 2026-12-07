@@ -90,7 +90,7 @@ describe('Kilter import service', () => {
       recoveryAccepted: true,
       status: 'active',
     };
-    await repo.save('sessions', manual);
+    const savedManual = await repo.save('sessions', manual);
     await svc.saveInjury(injury);
     const highLoadCsv = [
       HEADER,
@@ -102,12 +102,14 @@ describe('Kilter import service', () => {
     const day = d.kilterLoad.days[0];
     const savedInjury = (await repo.list('injuries'))[0];
     expect(day).toMatchObject({ possibleManualOverlap: true, manualSessionCount: 1 });
-    expect(day.flu).toBeGreaterThan(20);
+    expect(day.flu).toBeGreaterThan(10);
     expect(d.kilterRecoveryWarnings.map((warning) => warning.date)).toEqual(['2026-11-20']);
+    expect(d.kilterRecoveryWarnings[0].flu).toBe(day.flu);
     expect(constraintForInjury(savedInjury)?.allowFingerTraining).toBe(false);
     expect(constraintForInjury(savedInjury)?.loadFactor).toBe(0);
-    expect(d.loads).toEqual([expect.objectContaining({ date: manual.date, fingerLoad: manual.fingerLoad })]);
-    expect(d.finger.series.find((point) => point.date === manual.date)?.load).toBe(manual.fingerLoad);
+    expect(d.loads).toEqual([expect.objectContaining({ date: manual.date, fingerLoad: 5 })]);
+    expect(d.finger.series.find((point) => point.date === manual.date)?.load).toBe(5);
+    expect(await repo.list('sessions')).toEqual([savedManual]);
     expect(d.kilterLoad.totalFlu).not.toBe(manual.fingerLoad);
   });
 });

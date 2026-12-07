@@ -7,6 +7,7 @@ import { SESSION_KIND_LABELS, fmtDate, fmtLoad, fmtNum } from '../format';
 import { Badge, Button, Card, Empty, Section, Segmented, confirmAction } from '../components/ui';
 import { BENCHMARK_META, BenchmarkSheet, CheckinSheet, ClimbSheet, QuickLogSheet, SleepSheet } from '../components/forms';
 import { estimate1RMAdded } from '../../engine/assessment';
+import { relativeLoggedLoad } from '../../engine/load';
 
 type Tab = 'sessions' | 'climbs' | 'wellness' | 'benchmarks';
 
@@ -15,6 +16,7 @@ function SessionRow({ s }: { s: SessionLog }) {
   const [open, setOpen] = useState(false);
   const [climb, setClimb] = useState(false);
   const climbs = data.climbs.filter((c) => c.sessionLogId === s.id);
+  const load = relativeLoggedLoad(s, d.ctx, climbs);
   return (
     <Card className="space-y-2">
       <button className="w-full text-left" onClick={() => setOpen(!open)}>
@@ -26,8 +28,8 @@ function SessionRow({ s }: { s: SessionLog }) {
           <span className="text-sm text-muted">{fmtDate(s.date)}</span>
         </div>
         <div className="text-xs text-muted">
-          {s.durationMin} min · sRPE {s.sessionRPE} · {s.globalLoad} AU · finger {fmtNum(s.fingerLoad, 0)} FLU
-          {s.restrictedGripLoad > 0 ? ` (${fmtNum(s.restrictedGripLoad, 0)} restricted)` : ''}
+          {s.durationMin} min · sRPE {s.sessionRPE} · {s.globalLoad} AU · finger {fmtNum(load.flu, 1)} FLU
+          {load.restricted > 0 ? ` (${fmtNum(load.restricted, 1)} restricted)` : ''}
           {climbs.length ? ` · ${climbs.length} climbs` : ''}
         </div>
       </button>

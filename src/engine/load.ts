@@ -3,10 +3,8 @@
  *
  * Two independent load channels, each with its own acute:chronic ratio:
  *  - GLOBAL load (Foster session-RPE): sRPE (0-10) x duration (min) = arbitrary units (AU).
- *  - FINGER load (FLU, finger-load units, coaching-practice index):
- *        seconds under finger load x relativeIntensity^exp x gripFactor x edgeFactor / secondsPerUnit
- *    from (a) logged/planned finger sets and (b) a climbing estimate.
- *    "Restricted" grips (full crimp, 2-finger pockets, mono) are also summed separately.
+ *  - FINGER load (FLU): a relative session-type estimate, adjusted by the session review.
+ *    The older seconds-based calculations remain available for legacy record compatibility.
  *
  * ACWR uses exponentially weighted moving averages (Williams et al. 2017):
  *        EWMA_today = lambda * load_today + (1 - lambda) * EWMA_yesterday,   lambda = 2 / (N + 1)
@@ -41,6 +39,7 @@ export interface ExerciseFingerInfo {
   fingerIntensity: FingerIntensity;
   defaultGrip?: Grip;
   edgeMm?: number;
+  equipment?: string[];
 }
 
 export interface LoadContext {
@@ -251,52 +250,66 @@ export function withComputedLoads(session: SessionLog, climbs: ClimbLog[], ctx: 
 /* Planned-session estimates (used by the generator & projections)     */
 /* ------------------------------------------------------------------ */
 
-export interface PlannedEstimateConfig {
-  /** Fraction of a climbing block's duration actually spent on holds. */
-  climbBlockOnHoldsFraction?: number;
+type RelativeWork = { exerciseId: string; grip?: Grip; role?: PlannedItem['role'] };
+
+function relativeWorkLoad(items: RelativeWork[], kind: SessionKind | undefined, ctx: LoadContext, location?: SessionLog['location']): FingerLoadResult {
+  const c = cfgOf(ctx).relativeFingerLoad;
+  const work = items.filter((item) => item.role !== 'warmup' && item.role !== 'cooldown')
+    .map((item) => ({ item, info: ctx.exercise(item.exerciseId) }))
+    .filter(({ info }) => !!info);
+  const board = work.some(({ info }) => info?.equipment?.some((e) => e === 'kilter' || e === 'spray_wall') &&
+    ['power', 'climbing', 'endurance', 'test'].includes(info.category));
+  const finger = work.some(({ info }) => info?.fingerIntensity !== 'none' &&
+    (info?.category === 'finger' || (info?.category === 'test' && !info.equipment?.some((e) => e === 'kilter' || e === 'spray_wall'))));
+  const climbing = work.some(({ info }) => info && ['climbing', 'technique', 'endurance', 'power'].includes(info.category));
+  const recovery = work.some(({ info }) => info?.category === 'prehab' && info.fingerIntensity !== 'none');
+  const strength = work.some(({ info }) => info && (['pull', 'core', 'antagonist'].includes(info.category) ||
+    (info.category === 'test' && info.fingerIntensity === 'none')));
+  const fallbackClimbing = !work.length && kind && ['free', 'technique', 'projecting', 'outdoor'].includes(kind);
+  const flu = (kind === 'outdoor' || location === 'outdoor') && (climbing || fallbackClimbing) ? c.outdoor
+    : board && finger ? c.boardHangboard
+    : work.some(({ item }) => item.exerciseId === 'limit_bouldering') ? c.limitBouldering
+    : board ? c.board
+    : climbing || fallbackClimbing ? c.climbing
+    : finger ? c.hangboard
+    : recovery ? c.recoveryLoading
+    : strength ? c.strength
+    : c.recovery;
+  const hasRestricted = work.some(({ item, info }) => isRestricted(item.grip ?? info?.defaultGrip));
+  return { flu, restricted: hasRestricted ? Math.min(flu, c.restrictedWeeklyCap) : 0 };
 }
 
-export function plannedItemFingerLoad(item: PlannedItem, ctx: LoadContext, opts: PlannedEstimateConfig = {}): FingerLoadResult {
-  const info = ctx.exercise(item.exerciseId);
-  if (!info || info.fingerIntensity === 'none') return { flu: 0, restricted: 0 };
-  const c = cfgOf(ctx).fingerLoad;
-  const t = item.timer;
-  let seconds: number;
-  if (t.kind === 'arc') seconds = t.totalS ?? 0; // continuous climbing
-  else if (t.totalS && (t.kind === 'none' || t.kind === 'countdown' || t.kind === 'emom')) {
-    // Climbing-type blocks (climbing, technique, power, endurance, tests on the wall, warm-up climbing):
-    // only a fraction of the block is spent on holds. Pure finger work (hangboard) counts fully.
-    const onWall = info.category !== 'finger' && info.category !== 'prehab';
-    seconds = t.totalS * (onWall ? opts.climbBlockOnHoldsFraction ?? c.plannedClimbingOnHoldsFraction : 1);
-  } else seconds = t.sets * t.reps * t.workS;
-  const grip = item.grip ?? info.defaultGrip;
-  const unmeasuredLoad = item.load.value === null &&
-    ['added_kg', 'removed_kg', 'percent_bw', 'target_force_kg'].includes(item.load.mode);
-  const intensity = unmeasuredLoad
-    ? c.unmeasuredLoadIntensityFactor
-    :
-    item.load.mode === 'grade' || item.load.mode === 'none'
-      ? c.intensityFactor[info.fingerIntensity]
-      : relativeIntensity(item.load, undefined, info, ctx);
-  const categoryMultipliers = c.plannedIntensityMultiplierByCategory as Partial<Record<ExerciseCategory, number>>;
-  const exerciseMultipliers: Record<string, number | undefined> = c.plannedIntensityMultiplierByExercise;
-  const multiplier = info.category === 'warmup' && t.kind === 'hang'
-    ? c.plannedHangWarmupIntensityMultiplier
-    : exerciseMultipliers[item.exerciseId] ?? categoryMultipliers[info.category] ?? 1;
-  const plannedIntensity = intensity * multiplier;
-  const flu = fluFromSeconds(seconds, plannedIntensity, grip, item.edgeMm ?? info.edgeMm, ctx);
-  return { flu, restricted: isRestricted(grip) ? flu : 0 };
+export function estimatePlannedSession(ps: Pick<PlannedSession, 'items' | 'estDurationMin' | 'estSessionRPE'> & Partial<Pick<PlannedSession, 'kind' | 'location' | 'fingerLoadFactor'>>, ctx: LoadContext) {
+  const result = relativeWorkLoad(ps.items, ps.kind, ctx, ps.location);
+  const factor = ps.fingerLoadFactor ?? 1;
+  return { globalLoad: fosterLoad(ps.estSessionRPE, ps.estDurationMin), fingerLoad: round1(result.flu * factor), restrictedGripLoad: round1(result.restricted * factor) };
 }
 
-export function estimatePlannedSession(ps: Pick<PlannedSession, 'items' | 'estDurationMin' | 'estSessionRPE'>, ctx: LoadContext) {
-  let flu = 0;
-  let restricted = 0;
-  for (const it of ps.items) {
-    const r = plannedItemFingerLoad(it, ctx);
-    flu += r.flu;
-    restricted += r.restricted;
+/** Reclassify historical logs without trusting old cached FLU or modifying records. */
+export function relativeLoggedLoad(session: SessionLog, ctx: LoadContext, climbs: ClimbLog[] = []): FingerLoadResult {
+  const work = session.sets.map((set) => ({ exerciseId: set.exerciseId, grip: set.grip }));
+  const result = relativeWorkLoad(work, session.kind, ctx, session.location);
+  const hasBoardClimb = climbs.some((climb) => !climb.deleted && climb.setting === 'board');
+  const hasRouteClimb = climbs.some((climb) => !climb.deleted && climb.setting !== 'board');
+  let base = session.relativeFingerLoadBase ?? result.flu;
+  if (session.relativeFingerLoadBase === undefined) {
+    if (hasBoardClimb && session.kind !== 'outdoor' && session.location !== 'outdoor') {
+      const finger = work.some((item) => {
+        const info = ctx.exercise(item.exerciseId);
+        return info?.category === 'finger' && info.fingerIntensity !== 'none';
+      });
+      base = finger ? cfgOf(ctx).relativeFingerLoad.boardHangboard
+        : work.some((item) => item.exerciseId === 'limit_bouldering') ? cfgOf(ctx).relativeFingerLoad.limitBouldering
+        : cfgOf(ctx).relativeFingerLoad.board;
+    }
+    else if (hasRouteClimb) base = Math.max(base, cfgOf(ctx).relativeFingerLoad.climbing);
+    if (!work.length && session.kind === 'training') base = cfgOf(ctx).relativeFingerLoad.climbing;
   }
-  return { globalLoad: fosterLoad(ps.estSessionRPE, ps.estDurationMin), fingerLoad: round1(flu), restrictedGripLoad: round1(restricted) };
+  const restrictedClimb = climbs.some((climb) => !climb.deleted && climb.grips.some(isRestricted));
+  const restrictedBase = session.relativeRestrictedLoadBase ??
+    (restrictedClimb ? Math.min(base, cfgOf(ctx).relativeFingerLoad.restrictedWeeklyCap) : result.restricted);
+  const factor = cfgOf(ctx).relativeFingerLoad.feelingFactor[session.review?.feeling ?? 'expected'];
+  return { flu: round1(base * factor), restricted: round1(Math.min(base, restrictedBase) * factor) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -314,12 +327,12 @@ export interface DatedLoad {
 
 const pick = (l: DatedLoad, m: LoadMetric) => (m === 'global' ? l.globalLoad : m === 'finger' ? l.fingerLoad : l.restrictedGripLoad);
 
-export function toDatedLoads(sessions: SessionLog[]): DatedLoad[] {
+export function toDatedLoads(sessions: SessionLog[], ctx: LoadContext, climbs: ClimbLog[] = []): DatedLoad[] {
   return sessions.filter((s) => !s.deleted).map((s) => ({
     date: s.date,
     globalLoad: s.globalLoad,
-    fingerLoad: s.fingerLoad,
-    restrictedGripLoad: s.restrictedGripLoad,
+    fingerLoad: relativeLoggedLoad(s, ctx, climbs.filter((c) => c.sessionLogId === s.id)).flu,
+    restrictedGripLoad: relativeLoggedLoad(s, ctx, climbs.filter((c) => c.sessionLogId === s.id)).restricted,
   }));
 }
 
@@ -358,9 +371,8 @@ export function zoneFor(ratio: number | null, ctx: { config?: Thresholds } = {})
 /** Daily seed loads derived from the onboarding "typical week". */
 export function coldStartDailySeed(seed: ColdStartSeed | null, metric: LoadMetric, ctx: { config?: Thresholds } = {}): number {
   if (!seed) return 0;
-  const c = cfgOf(ctx).fingerLoad;
   if (metric === 'global') return (seed.sessionsPerWeek * seed.avgDurationMin * seed.avgSessionRPE) / 7;
-  const fingerWeekly = (seed.fingerSessionsPerWeek * seed.fingerMinutesPerSession * 60 * c.intensityFactor[seed.fingerIntensity]) / c.secondsPerUnit;
+  const fingerWeekly = seed.fingerSessionsPerWeek * cfgOf(ctx).relativeFingerLoad.seedPerFingerSession[seed.fingerIntensity];
   // Restricted grips: no reliable seed; assume 10 % of finger load (coaching practice) so the cap is not zero.
   return metric === 'finger' ? fingerWeekly / 7 : (fingerWeekly * 0.1) / 7;
 }
@@ -507,7 +519,7 @@ export function weekOnWeek(loads: DatedLoad[], weekStart: ISODate, coldStart: Co
   }
   const w = config.weekOnWeek;
   const globalPct = pctChange(current.global, previous.global, w.minBaselineForPctFlag);
-  const fingerPct = pctChange(current.finger, previous.finger, w.minBaselineForPctFlag);
+  const fingerPct = pctChange(current.finger, previous.finger, w.minFingerBaselineForPctFlag);
   return {
     current,
     previous,
@@ -559,17 +571,17 @@ export function fingerCapsForWeek(
     basis = 'cold_start';
   }
   const inc = 1 + config.weekOnWeek.fingerIncreaseCapPct / 100;
-  const weeklyFingerCap = round1(base * inc);
+  const weeklyFingerCap = Math.min(config.relativeFingerLoad.weeklyCap, round1(base * inc));
 
   const rBase = Math.max(prev.restricted, restr.chronic * 7);
   const r = config.restrictedGrips;
   const weeklyRestrictedCap = round1(
     Math.max(
-      weeklyFingerCap * 0.05,
+      Math.min(config.relativeFingerLoad.restrictedWeeklyCap, weeklyFingerCap * 0.05),
       Math.min((r.maxShareOfFingerLoadPct / 100) * weeklyFingerCap, rBase * (1 + r.weeklyIncreaseCapPct / 100)),
     ),
   );
-  return { weeklyFingerCap, weeklyRestrictedCap, basis };
+  return { weeklyFingerCap, weeklyRestrictedCap: Math.min(config.relativeFingerLoad.restrictedWeeklyCap, weeklyRestrictedCap), basis };
 }
 
 /* ------------------------------------------------------------------ */
@@ -590,7 +602,7 @@ export function plannedToDatedLoads(planned: PlannedSession[], ctx: LoadContext)
     .filter((p) => p.status === 'planned')
     .map((p) => {
       const e = estimatePlannedSession(p, ctx);
-      return { date: p.date, globalLoad: e.globalLoad, fingerLoad: p.estFingerLoad || e.fingerLoad, restrictedGripLoad: e.restrictedGripLoad };
+      return { date: p.date, globalLoad: e.globalLoad, fingerLoad: e.fingerLoad, restrictedGripLoad: e.restrictedGripLoad };
     });
 }
 

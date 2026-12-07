@@ -5,6 +5,9 @@
  */
 import { addDays, startOfWeek } from '../lib/dates';
 import type { Snapshot } from '../data/schema';
+import { initialProfile } from '../data/defaults';
+import { buildLibrary, buildLoadContext } from '../engine/library';
+import { relativeLoggedLoad } from '../engine/load';
 
 export interface CsvOptions {
   decimalComma: boolean;
@@ -31,11 +34,15 @@ const byDate = <T extends { date: string }>(xs: T[]) => [...xs].sort((a, b) => a
 export function buildCsvFiles(s: Snapshot, o: CsvOptions): Record<string, string> {
   const st = s.stores;
   const sessions = byDate(live(st.sessions));
+  const profile = byDate(live(st.profile)).at(-1) ?? initialProfile();
+  const ctx = buildLoadContext(profile, live(st.benchmarks), buildLibrary(st.customExercises));
+  const loadFor = (session: (typeof sessions)[number]) =>
+    relativeLoggedLoad(session, ctx, st.climbs.filter((climb) => climb.sessionLogId === session.id));
   const files: Record<string, string> = {};
 
   files['sessions.csv'] = toCsv(
     ['date', 'type', 'duration_min', 'session_rpe', 'global_load_au', 'finger_load_flu', 'restricted_grip_flu', 'location', 'source', 'sets', 'other_sport', 'notes', 'id'],
-    sessions.map((x) => [x.date, x.kind, x.durationMin, x.sessionRPE, x.globalLoad, x.fingerLoad, x.restrictedGripLoad, x.location, x.source, x.sets.length, x.otherSportName, x.notes, x.id]),
+    sessions.map((x) => [x.date, x.kind, x.durationMin, x.sessionRPE, x.globalLoad, loadFor(x).flu, loadFor(x).restricted, x.location, x.source, x.sets.length, x.otherSportName, x.notes, x.id]),
     o,
   );
 
@@ -92,14 +99,15 @@ export function buildCsvFiles(s: Snapshot, o: CsvOptions): Record<string, string
     o,
   );
 
-  // Weekly load (Monday-based), straight sums of the cached per-session loads.
+  // Weekly load (Monday-based), using the relative scale for every session.
   const weeks = new Map<string, { g: number; f: number; r: number; n: number; min: number }>();
   for (const x of sessions) {
     const w = startOfWeek(x.date);
     const cur = weeks.get(w) ?? { g: 0, f: 0, r: 0, n: 0, min: 0 };
     cur.g += x.globalLoad;
-    cur.f += x.fingerLoad;
-    cur.r += x.restrictedGripLoad;
+    const load = loadFor(x);
+    cur.f += load.flu;
+    cur.r += load.restricted;
     cur.n += 1;
     cur.min += x.durationMin;
     weeks.set(w, cur);

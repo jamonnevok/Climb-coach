@@ -108,6 +108,14 @@ describe('progression', () => {
     const easy = suggestProgression({ ...base, lastSets: [set({ rpe: 6 })], targetRpe: 8, highStress: true, exposures: [[set({ rpe: 6 })]] });
     expect(easy.action).toBe('hold');
   });
+  it('uses easier reviews as comfortable exposure but holds for harder or tender', () => {
+    const exposures = [[set({ rpe: undefined })], [set({ rpe: undefined })]];
+    const common = { ...base, lastSets: exposures[1], exposures, exposureReviews: [{ feeling: 'easier' as const }, { feeling: 'easier' as const }], highStress: true };
+    expect(suggestProgression({ ...common, review: { feeling: 'easier' } }).action).toBe('increase');
+    expect(suggestProgression({ ...common, review: { feeling: 'harder' } }).action).toBe('hold');
+    expect(suggestProgression({ ...common, review: { feeling: 'easier', fingers: 'tender' } }).action).toBe('hold');
+    expect(suggestProgression({ ...common, exposureReviews: [{ feeling: 'harder' }, { feeling: 'easier' }], review: { feeling: 'easier' } }).action).toBe('hold');
+  });
   it('holds at RPE 9, holds after one failure, reduces after two', () => {
     expect(suggestProgression({ ...base, lastSets: [set({ rpe: 9 })] }).action).toBe('hold');
     const f1 = suggestProgression({ ...base, lastSets: [set({ completed: false })] });

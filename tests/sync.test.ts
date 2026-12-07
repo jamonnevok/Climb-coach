@@ -265,20 +265,21 @@ describe('csv', () => {
   });
 
   it('builds the 8 tables with one row per set and weekly totals', () => {
-    const snap = { stores: { sessions: [session({}), session({ id: 's2', date: '2026-11-19', globalLoad: 400, fingerLoad: 10 }), session({ id: 'dead', deleted: true })], climbs: [], checkins: [], sleep: [], benchmarks: [], pain: [] } } as unknown as Snapshot;
+    const snap = { stores: { profile: [], customExercises: [], sessions: [session({}), session({ id: 's2', date: '2026-11-19', globalLoad: 400, fingerLoad: 10 }), session({ id: 'dead', deleted: true })], climbs: [], checkins: [], sleep: [], benchmarks: [], pain: [] } } as unknown as Snapshot;
     const files = buildCsvFiles(snap, o);
     expect(Object.keys(files).sort()).toEqual(['benchmarks.csv', 'checkins.csv', 'climbs.csv', 'pain.csv', 'sessions.csv', 'sets.csv', 'sleep.csv', 'weekly_load.csv']);
     const lines = files['sessions.csv'].trim().split('\r\n');
     expect(lines).toHaveLength(3);
     expect(lines[1]).toContain('"felt ""strong""; A2 ok"');
-    expect(lines[1]).toContain(';7,5;638;43,25;');
+    expect(lines[1]).toContain(';7,5;638;5;');
     expect(files['sets.csv'].trim().split('\r\n')[1]).toContain(';added_kg;12,5;half_crimp;');
-    expect(files['weekly_load.csv'].trim().split('\r\n')[1]).toBe('2026-11-16;2026-11-22;2;170;1038;53,3;0');
+    expect(files['weekly_load.csv'].trim().split('\r\n')[1]).toBe('2026-11-16;2026-11-22;2;170;1038;10;0');
   });
 
   it('exports optional Kilter metadata in climbs.csv', () => {
     const snap = {
       stores: {
+        profile: [], customExercises: [],
         sessions: [],
         climbs: [{
           id: 'k1', createdAt: '', updatedAt: '', date: '2026-11-20', discipline: 'boulder', grade: '6B+', style: 'flash',

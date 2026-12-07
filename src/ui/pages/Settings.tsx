@@ -167,7 +167,7 @@ export function ColdStartForm({ onSaved }: { onSaved?: () => void }) {
       <Field label="Sessions with finger work per week">
         <Stepper value={v.fingerSessionsPerWeek} onChange={(x) => set('fingerSessionsPerWeek', x)} min={0} max={14} />
       </Field>
-      <Field label="Minutes actually on holds/hangboard per finger session" hint="Time under finger load, not session length (typ. 8-20 min).">
+      <Field label="Minutes actually on holds/hangboard per finger session" hint="Saved for reference; relative FLU uses session frequency and intensity, not minutes.">
         <Stepper value={v.fingerMinutesPerSession} onChange={(x) => set('fingerMinutesPerSession', x)} min={0} max={120} />
       </Field>
       <Field label="Typical finger intensity">

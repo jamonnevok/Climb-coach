@@ -44,7 +44,7 @@ import {
 import type { Domain, WeaknessRanking } from './assessment';
 import { estimate1RMAdded } from './assessment';
 import { benchmarkValue, latestBenchmarks, type Library } from './library';
-import { estimatePlannedSession, fingerCapsForWeek, plannedItemFingerLoad, type DatedLoad, type LoadContext } from './load';
+import { estimatePlannedSession, fingerCapsForWeek, type DatedLoad, type LoadContext } from './load';
 import { checkRules, isHigh, maxIntensity } from './planRules';
 import { capSessionItems, exerciseSupportsVenue, venueExerciseScore } from './sessionConstraints';
 import { estimatedItemSeconds, estimatedSessionDurationMin } from './sessionTiming';
@@ -581,6 +581,7 @@ export function buildSession(
     location: venueType === 'home_hangboard' ? 'home' : venueType === 'outdoor' ? 'outdoor' : venueType === 'any' ? tpl.location : 'gym',
     venueType,
     venueEquipment: venueType === 'any' ? undefined : [...venueEquipment],
+    fingerLoadFactor: wp.isDeload ? r.deload.volumeFactor : 1,
     items,
     status: 'planned',
     optional: tpl.optional,
@@ -912,7 +913,7 @@ export function buildWeek(inp: BuildWeekInput): PlanWeek {
     const retained = trimmedById.get(item.id);
     return !retained || estimatedItemSeconds(retained, lib, 'kilter') < estimatedItemSeconds(item, lib, 'kilter');
   })) {
-    notes.push('Kilter hangboard volume is reduced before board volume when needed to respect the weekly finger-load cap.');
+    notes.push('Kilter work was removed to respect the weekly relative finger-load cap.');
   }
   sessions = trimmed.sessions.map((session) => {
     const title = venueSessionTitle(session.venueType ?? 'any', session.kind, session.items, lib);
@@ -951,10 +952,8 @@ export function buildWeek(inp: BuildWeekInput): PlanWeek {
 const sum = <T>(xs: T[], f: (x: T) => number) => xs.reduce((s, x) => s + f(x), 0);
 
 /**
- * Trim finger items until the week's estimated finger load fits the cap.
- * Order: restricted grips first (if over the restricted cap), then the least important
- * (highest priority number), most loading items. Never trims tests or cool-downs; the finger
- * warm-up may be removed if it is the only way to satisfy the weekly cap.
+ * Remove lower-priority finger stimuli until the relative session totals fit the caps.
+ * Fixed session values do not fall when sets are shortened.
  */
 export function enforceCaps(
   sessions: PlannedSession[],
@@ -972,8 +971,10 @@ export function enforceCaps(
   }, { f: 0, r: 0 });
   const candidates = (restrictedOnly: boolean) => {
     const out: { s: number; i: number; prio: number; flu: number }[] = [];
+    const deferred: typeof out = [];
     ss.forEach((s, si) => {
       if (s.kind === 'prehab' || s.optional) return;
+      const eligible: typeof out = [];
       s.items.forEach((it, ii) => {
         if (
           (s.kind === 'test' && it.exerciseId !== 'finger_warmup_ramp') ||
@@ -985,35 +986,25 @@ export function enforceCaps(
         if (!ex || ex.fingerIntensity === 'none') return;
         const grip = it.grip ?? ex.defaultGrip;
         if (restrictedOnly && !(grip && RESTRICTED_GRIPS.includes(grip))) return;
-        const flu = plannedItemFingerLoad(it, ctx).flu;
-        if (flu <= 0) return;
+        const before = estimatePlannedSession(s, ctx);
+        const after = estimatePlannedSession({ ...s, items: s.items.filter((item) => item.id !== it.id) }, ctx);
+        const flu = restrictedOnly ? before.restrictedGripLoad - after.restrictedGripLoad : before.fingerLoad - after.fingerLoad;
         const prio = priorities.get(it.id) ?? it.priority ?? (it.role === 'main' ? 2 : 3);
-        // Priority-1 items are reduced but never removed (floor: 1 set / 10 min).
-        const t = it.timer;
-        const reducible = t.sets > 1 || (!!t.totalS && t.totalS > 600) ||
-          (it.exerciseId === 'board_power_attempts' && t.reps > 1);
-        if (prio <= 1 && !reducible) return;
-        out.push({ s: si, i: ii, prio, flu });
+        const candidate = { s: si, i: ii, prio, flu };
+        eligible.push(candidate);
+        if (flu > 0) out.push(candidate);
       });
+      if (eligible.length) {
+        const before = estimatePlannedSession(s, ctx);
+        const after = estimatePlannedSession({ ...s, items: s.items.filter((_, i) => !eligible.some((candidate) => candidate.i === i)) }, ctx);
+        if ((restrictedOnly ? before.restrictedGripLoad - after.restrictedGripLoad : before.fingerLoad - after.fingerLoad) > 0) deferred.push(...eligible);
+      }
     });
-    return out.sort((a, b) => b.prio - a.prio || b.flu - a.flu);
+    return (out.length ? out : deferred).sort((a, b) => b.prio - a.prio || b.flu - a.flu);
   };
   const reduce = (c: { s: number; i: number }) => {
     const it = ss[c.s].items[c.i];
-    const t = it.timer;
     const name = lib.get(it.exerciseId)?.name ?? it.exerciseId;
-    if (t.totalS && t.totalS > 300 && (t.kind === 'countdown' || t.kind === 'arc' || t.kind === 'emom')) {
-      t.totalS = Math.round((t.totalS * 0.8) / 60) * 60;
-      return `${name}: duration reduced to ${Math.round(t.totalS / 60)} min`;
-    }
-    if (t.sets > 1) {
-      t.sets -= 1;
-      return `${name}: ${t.sets} sets`;
-    }
-    if (it.exerciseId === 'board_power_attempts' && t.reps > 1) {
-      t.reps -= 1;
-      return `${name}: ${t.reps} attempts`;
-    }
     ss[c.s].items.splice(c.i, 1);
     return `${name}: removed`;
   };

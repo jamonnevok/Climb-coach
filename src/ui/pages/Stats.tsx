@@ -86,7 +86,7 @@ export function StatsPage() {
       <Section title="Kilter board load · Estimated">
         <Card className="space-y-3">
           <p className="text-sm text-muted">
-            Estimated finger-training exposure from Kilter grade, board angle and tries. This is training-load guidance, not measured finger force or tendon load.
+            Estimated finger-training exposure from Kilter grade, board angle and tries, scaled for display on the relative FLU scale. This is training-load guidance, not measured finger force or tendon load.
             It is kept separate from logged session FLU and excluded from ACWR and the weekly-load totals.
           </p>
           {d.kilterRecoveryWarnings.length > 0 && (

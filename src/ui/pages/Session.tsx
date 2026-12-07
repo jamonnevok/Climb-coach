@@ -24,7 +24,7 @@ import { fmtLoad, itemSummary } from '../format';
 import { Badge, Button, Card, Empty, EvidenceBadge, Field, NumberInput, ReferenceList, Scale10Input, Scale5Input, Section, Segmented, Sheet, Toggle } from '../components/ui';
 import { ForceCurveChart } from '../components/charts';
 import { BodyMap } from '../components/bodyParts';
-import { PainSheet } from '../components/forms';
+import { PainSheet, SessionReview } from '../components/forms';
 import type { BodyLocation } from '../../data/schema';
 
 /* ---------------- Tindeq hook ---------------- */
@@ -448,6 +448,7 @@ function FinishScreen({ g, session, curves, onBack }: { g: GuidedState; session:
   const [dur, setDur] = useState<number | null>(Math.max(1, Math.round((Date.now() - Date.parse(g.startedAt)) / 60000)));
   const [notes, setNotes] = useState('');
   const [painAfter, setPainAfter] = useState(false);
+  const [review, setReview] = useState<NonNullable<import('../../data/schema').SessionLog['review']>>({});
   const tests = g.sets.filter((s) => d.lib.get(s.exerciseId)?.category === 'test');
   const tindeqBench: Omit<BenchmarkResult, 'id' | 'createdAt' | 'updatedAt'>[] = [];
   for (const hand of ['left', 'right'] as const) {
@@ -469,7 +470,7 @@ function FinishScreen({ g, session, curves, onBack }: { g: GuidedState; session:
   const save = () =>
     void run(async () => {
       const planned = session.id.startsWith('adhoc-') ? { ...finish(g, { sessionRPE: rpe ?? 5, durationMin: dur ?? undefined, notes: notes || undefined }), plannedSessionId: undefined } : finish(g, { sessionRPE: rpe ?? 5, durationMin: dur ?? undefined, notes: notes || undefined });
-      await svc.saveSession({ ...planned, date: d.today });
+      await svc.saveSession({ ...planned, date: d.today, review }, [], g.skippedItems);
       for (const b of tindeqBench) await svc.saveBenchmark(b);
       navigate(painAfter ? 'body/cooldown' : session.kind === 'test' ? 'log/benchmarks' : 'today');
     }, painAfter ? 'Session saved — now tap where it hurts' : 'Session saved');
@@ -486,6 +487,7 @@ function FinishScreen({ g, session, curves, onBack }: { g: GuidedState; session:
       <Field label="Duration (min)">
         <NumberInput value={dur} onChange={setDur} />
       </Field>
+      <SessionReview review={review} onChange={setReview} />
       <Toggle checked={painAfter} onChange={setPainAfter} label="Any pain at cool-down? (record location next)" />
       <Field label="Notes">
         <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />

@@ -8,7 +8,7 @@
  * "removed_kg" (assisted) progresses by REMOVING LESS assistance.
  */
 import { rules as defaultRules, type Rules } from '../config';
-import type { ExerciseDef, LoadMode, SetLog } from '../data/schema';
+import type { ExerciseDef, LoadMode, SessionLog, SetLog } from '../data/schema';
 
 export type ProgressionAction = 'increase' | 'hold' | 'decrease' | 'none';
 
@@ -29,6 +29,8 @@ export interface ProgressionInput {
   targetRpe?: number;
   /** One array of sets per tolerated exposure. The current session may be included. */
   exposures?: SetLog[][];
+  review?: SessionLog['review'];
+  exposureReviews?: SessionLog['review'][];
   activeRelevantInjury?: boolean;
   readinessPoor?: boolean;
   isDeload?: boolean;
@@ -61,6 +63,9 @@ export function suggestProgression(input: ProgressionInput, r: Rules = defaultRu
     return { action: 'none', newValue: current.value, failed: false, reason: 'Not load-based, or no load set yet (run the test first).' };
   }
   if (!lastSets.length) return { action: 'none', newValue: current.value, failed: false, reason: 'No logged sets yet.' };
+  if (input.review?.feeling === 'harder' || input.review?.fingers === 'tender') {
+    return { action: 'hold', newValue: current.value, failed: false, reason: 'Session felt harder or fingers were tender: hold progression.' };
+  }
 
   const failed = lastSets.some((s) => !s.completed) || lastSets.some((s) => (s.rpe ?? 0) >= 10);
   const rpes = lastSets.map((s) => s.rpe).filter((x): x is number => typeof x === 'number');
@@ -98,21 +103,24 @@ export function suggestProgression(input: ProgressionInput, r: Rules = defaultRu
     }
   }
 
-  if (meanRpe === null) return { action: 'hold', newValue: current.value, failed: false, reason: 'No RPE logged: hold (log RPE to enable progression).' };
-  if (meanRpe > p.rpeHoldMax) return { action: 'hold', newValue: current.value, failed: false, reason: `Mean RPE ${meanRpe.toFixed(1)}: hold.` };
+  if (meanRpe === null && input.review?.feeling !== 'easier') return { action: 'hold', newValue: current.value, failed: false, reason: 'No RPE logged: hold (log RPE to enable progression).' };
+  if (meanRpe !== null && meanRpe > p.rpeHoldMax) return { action: 'hold', newValue: current.value, failed: false, reason: `Mean RPE ${meanRpe.toFixed(1)}: hold.` };
   const targetRpe = input.targetRpe ?? p.rpeProgressMax;
-  if (meanRpe >= targetRpe) {
+  if (input.review?.feeling !== 'easier' && meanRpe !== null && meanRpe >= targetRpe) {
     return { action: 'hold', newValue: current.value, failed: false, reason: `Today's effort matched the target (RPE ${meanRpe.toFixed(1)}). Keep the current prescription.` };
   }
 
-  const belowTarget = targetRpe - meanRpe;
-  if (belowTarget < p.rpeBelowTargetMinimum) {
+  const belowTarget = targetRpe - (meanRpe ?? targetRpe);
+  if (input.review?.feeling !== 'easier' && belowTarget < p.rpeBelowTargetMinimum) {
     return { action: 'hold', newValue: current.value, failed: false, reason: `Effort was only ${belowTarget.toFixed(1)} RPE below target: keep the current prescription.` };
   }
 
   const exposures = input.exposures?.length ? input.exposures : [lastSets];
-  const comfortableExposures = exposures.filter((sets) => {
+  const comfortableExposures = exposures.filter((sets, index) => {
     if (!sets.length || sets.some((s) => !s.completed)) return false;
+    const review = input.exposureReviews?.[index] ?? (sets === lastSets ? input.review : undefined);
+    if (review?.feeling === 'harder' || review?.fingers === 'tender') return false;
+    if (review?.feeling === 'easier') return true;
     const rpes = sets.map((s) => s.rpe).filter((x): x is number => typeof x === 'number');
     if (!rpes.length) return false;
     const mean = rpes.reduce((a, b) => a + b, 0) / rpes.length;

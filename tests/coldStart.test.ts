@@ -20,7 +20,7 @@ describe('cold start', () => {
     expect(day1.calibrating).toBe(true);
     expect(day1.daysRemaining).toBe(27);
     expect(day1.seededWeekly.global).toBe(1890);
-    expect(day1.seededWeekly.finger).toBe(172.8);
+    expect(day1.seededWeekly.finger).toBe(24);
     const done = calibrationStatus([], seed, '2026-12-18');
     expect(done.calibrating).toBe(false);
     expect(done.progressPct).toBe(100);

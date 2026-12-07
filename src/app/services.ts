@@ -26,7 +26,7 @@ import {
 } from '../data/schema';
 import type { RawSnapshot } from '../data/migrations';
 import { applyProposal, nextModeOnDeactivate, makeProposal, type ProposalDraft } from '../engine/adaptation';
-import { withComputedLoads } from '../engine/load';
+import { estimatePlannedSession, fosterLoad, relativeLoggedLoad } from '../engine/load';
 import {
   advanceBlock,
   buildWeek,
@@ -192,14 +192,28 @@ export class Services {
    * Save a session log: computes and caches loads (Foster sRPE + finger index), links climbs,
    * marks the planned session as done and creates progression proposals.
    */
-  async saveSession(draft: Draft<SessionLog> | SessionLog, climbs: Draft<ClimbLog>[] = []): Promise<SessionLog> {
+  async saveSession(draft: Draft<SessionLog> | SessionLog, climbs: Draft<ClimbLog>[] = [], skippedItemIds: string[] = []): Promise<SessionLog> {
     const { data, d } = await this.derived();
     const id = draft.id ?? newId();
     const linked = climbs.map((c) => ({ ...c, id: c.id ?? newId(), sessionLogId: id, date: c.date ?? draft.date }));
     const savedClimbs = await this.repo.saveMany('climbs', linked);
     const allClimbs = [...data.climbs.filter((c) => c.sessionLogId === id && !savedClimbs.some((s) => s.id === c.id)), ...savedClimbs];
     const base = { ...draft, id, createdAt: draft.createdAt ?? nowISO(this.clock()), updatedAt: nowISO(this.clock()), deleted: false } as SessionLog;
-    const log = await this.repo.save('sessions', withComputedLoads(base, allClimbs, d.ctx));
+    const planned = base.plannedSessionId && d.plan ? allSessions(d.plan).find((s) => s.id === base.plannedSessionId) : undefined;
+    const prior = data.sessions.find((session) => session.id === id);
+    const retained = planned && {
+      ...planned,
+      items: planned.items.filter((item) => !skippedItemIds.includes(item.id) || base.sets.some((set) => set.exerciseId === item.exerciseId)),
+    };
+    const estimate = retained ? estimatePlannedSession(retained, d.ctx) : undefined;
+    const relative = relativeLoggedLoad({ ...base, review: undefined }, d.ctx, allClimbs);
+    const withBase = {
+      ...base,
+      relativeFingerLoadBase: prior?.relativeFingerLoadBase ?? estimate?.fingerLoad ?? relative.flu,
+      relativeRestrictedLoadBase: prior?.relativeRestrictedLoadBase ?? estimate?.restrictedGripLoad ?? relative.restricted,
+    };
+    const load = relativeLoggedLoad(withBase, d.ctx, allClimbs);
+    const log = await this.repo.save('sessions', { ...withBase, globalLoad: fosterLoad(base.sessionRPE, base.durationMin), fingerLoad: load.flu, restrictedGripLoad: load.restricted });
     if (log.plannedSessionId && d.plan) {
       const p = setSessionStatus(d.plan, log.plannedSessionId, 'done', log.id);
       await this.repo.save('plans', p);
@@ -213,7 +227,13 @@ export class Services {
     const { data, d } = await this.derived();
     const s = data.sessions.find((x) => x.id === sessionId);
     if (!s) return;
-    await this.repo.save('sessions', withComputedLoads(s, data.climbs.filter((c) => c.sessionLogId === sessionId), d.ctx));
+    if (s.relativeFingerLoadBase === undefined) return;
+    const ownClimbs = data.climbs.filter((c) => c.sessionLogId === sessionId);
+    const base = s.plannedSessionId || s.relativeLoadManual ? s : { ...s, relativeFingerLoadBase: undefined, relativeRestrictedLoadBase: undefined };
+    const relative = relativeLoggedLoad({ ...base, review: undefined }, d.ctx, ownClimbs);
+    const updated = { ...s, relativeFingerLoadBase: relative.flu, relativeRestrictedLoadBase: relative.restricted };
+    const load = relativeLoggedLoad(updated, d.ctx, ownClimbs);
+    await this.repo.save('sessions', { ...updated, globalLoad: fosterLoad(s.sessionRPE, s.durationMin), fingerLoad: load.flu, restrictedGripLoad: load.restricted });
   }
 
   async saveClimb(c: Draft<ClimbLog> | ClimbLog): Promise<ClimbLog> {
@@ -278,11 +298,10 @@ export class Services {
         ? d.plan.weeks.find((w) => w.sessions.some((s) => s.id === futureSession.id))
         : undefined;
       const prev = prevLogs.find((s) => s.sets.some((x) => x.exerciseId === exId));
-      const exposureLogs = [...prevLogs, log]
+      const exposureSessions = [...prevLogs, log]
         .filter((s) => s.sets.some((x) => x.exerciseId === exId))
         .sort((a, b) => b.date.localeCompare(a.date))
-        .slice(0, 8)
-        .map((s) => s.sets.filter((x) => x.exerciseId === exId));
+        .slice(0, 8);
       const activeRelevantInjury = ex.category === 'finger' && data.injuries.some((injury) => !injury.deleted && injury.status === 'active');
       const sug = suggestProgression({
         exercise: ex,
@@ -293,7 +312,9 @@ export class Services {
         fingerStatusLow: d.readinessToday.fingerLow,
         recentFingerPainMax: d.fingerPainRecent,
         targetRpe: item.rpeTarget,
-        exposures: exposureLogs,
+        exposures: exposureSessions.map((s) => s.sets.filter((x) => x.exerciseId === exId)),
+        exposureReviews: exposureSessions.map((s) => s.review),
+        review: log.review,
         activeRelevantInjury,
         readinessPoor: d.readinessToday.advice === 'rest' || d.readinessToday.advice === 'lighter',
         isDeload: !!week?.isDeload,

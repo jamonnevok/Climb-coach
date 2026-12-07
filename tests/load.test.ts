@@ -8,10 +8,9 @@ import {
   ewmaLambda,
   fingerCapsForWeek,
   fosterLoad,
-  plannedItemFingerLoad,
+  relativeLoggedLoad,
   projectACWR,
   relativeIntensity,
-  setFingerLoad,
   toDatedLoads,
   weekOnWeek,
   zoneFor,
@@ -29,7 +28,10 @@ const EX: Record<string, ExerciseFingerInfo> = {
   pocket_hang: { category: 'finger', fingerIntensity: 'high', defaultGrip: 'pocket_2f_middle', edgeMm: 20 },
   technique_climb: { category: 'technique', fingerIntensity: 'high', defaultGrip: 'half_crimp', edgeMm: 20 },
   tech_silent_feet: { category: 'technique', fingerIntensity: 'moderate', defaultGrip: 'mixed' },
-  board_climb: { category: 'power', fingerIntensity: 'max', defaultGrip: 'half_crimp', edgeMm: 20 },
+  board_climb: { category: 'power', fingerIntensity: 'max', defaultGrip: 'half_crimp', edgeMm: 20, equipment: ['kilter'] },
+  limit_bouldering: { category: 'power', fingerIntensity: 'max', equipment: ['kilter'] },
+  rehab: { category: 'prehab', fingerIntensity: 'low' },
+  mobility: { category: 'prehab', fingerIntensity: 'none' },
   easy_route_climb: { category: 'climbing', fingerIntensity: 'low', defaultGrip: 'half_crimp', edgeMm: 20 },
 };
 
@@ -115,46 +117,38 @@ describe('finger load index', () => {
     close(relativeIntensity({ mode: 'percent_bw', value: 0 }, 'both', EX.max_hang, ctx), 0.74);
   });
 
-  it('planned easy technique is lighter than board climbing, and hangboard plus board is heaviest', () => {
+  it('classifies retained planned work by the relative session-type table', () => {
     const climbingTimer = { kind: 'countdown' as const, sets: 1, reps: 1, workS: 0, restS: 0, setRestS: 0, totalS: 600 };
     const technique = plannedItem('technique_climb', climbingTimer, { mode: 'grade', value: null });
-    const easyRoute = plannedItem('easy_route_climb', climbingTimer, { mode: 'grade', value: null });
     const board = plannedItem('board_climb', climbingTimer, { mode: 'grade', value: null });
     const hang = plannedItem('max_hang', { kind: 'hang', sets: 3, reps: 1, workS: 10, restS: 0, setRestS: 180 }, { mode: 'bodyweight', value: null });
-    const shortenedBoard = plannedItem('board_climb', { ...climbingTimer, totalS: 570 }, { mode: 'grade', value: null });
-    const techniqueFlu = plannedItemFingerLoad(technique, ctx).flu;
-    const easyRouteFlu = plannedItemFingerLoad(easyRoute, ctx).flu;
-    const boardFlu = plannedItemFingerLoad(board, ctx).flu;
-    const combinedFlu = plannedItemFingerLoad(hang, ctx).flu + plannedItemFingerLoad(shortenedBoard, ctx).flu;
-
-    expect(techniqueFlu).toBeLessThan(boardFlu);
-    expect(easyRouteFlu).toBeLessThan(boardFlu);
-    expect(boardFlu).toBeLessThan(combinedFlu);
+    const item = (id: string) => plannedItem(id, climbingTimer, { mode: 'none', value: null });
+    const estimate = (items: PlannedItem[], factor = 1) =>
+      estimatePlannedSession({ items, estDurationMin: 60, estSessionRPE: 7, fingerLoadFactor: factor }, ctx).fingerLoad;
+    expect(estimate([board, hang])).toBe(10);
+    expect(estimate([item('limit_bouldering')])).toBe(9);
+    expect(estimate([board])).toBe(8);
+    expect(estimate([technique])).toBe(5);
+    expect(estimate([hang])).toBe(5);
+    expect(estimate([item('pullup')])).toBe(1);
+    expect(estimate([item('rehab')])).toBe(1);
+    expect(estimate([item('mobility')])).toBe(0);
+    expect(estimate([board, hang], 0.6)).toBe(6);
+    expect(estimatePlannedSession({ items: [], kind: 'outdoor', estDurationMin: 60, estSessionRPE: 7 }, ctx).fingerLoad).toBe(5);
   });
 
-  it('estimates unmeasured hangboard load conservatively instead of as zero', () => {
-    const unmeasuredHang = plannedItem(
-      'max_hang',
-      { kind: 'hang', sets: 1, reps: 1, workS: 10, restS: 0, setRestS: 0 },
-      { mode: 'added_kg', value: null },
-    );
-    expect(plannedItemFingerLoad(unmeasuredHang, ctx).flu).toBeCloseTo(0.7);
-  });
-
-  it('estimates equal-duration max-hang sessions at least twice as high as easy technique', () => {
-    const hang = plannedItem('max_hang', { kind: 'hang', sets: 3, reps: 1, workS: 10, restS: 0, setRestS: 180 }, { mode: 'added_kg', value: 26 });
-    const technique = plannedItem('tech_silent_feet', { kind: 'countdown', sets: 1, reps: 1, workS: 0, restS: 0, setRestS: 0, totalS: 2100 }, { mode: 'grade', value: null });
-    const sessionEstimate = (item: PlannedItem) => estimatePlannedSession({ items: [item], estDurationMin: 60, estSessionRPE: 7 }, ctx).fingerLoad;
-    expect(sessionEstimate(hang)).toBeGreaterThanOrEqual(2 * sessionEstimate(technique));
-  });
-
-  it('uses the same finger-contact scale as logged work, independently of rest duration', () => {
-    const timer = { kind: 'reps' as const, sets: 4, reps: 3, workS: 24, restS: 180, setRestS: 240 };
-    const board = plannedItem('board_climb', timer, { mode: 'grade', value: null });
-    const logged = setFingerLoad(set({ exerciseId: 'board_climb', reps: 3, workS: 24, load: { mode: 'grade', value: null } }), ctx).flu * 4;
-    expect(plannedItemFingerLoad(board, ctx).flu).toBeCloseTo(logged);
-    expect(plannedItemFingerLoad({ ...board, timer: { ...timer, restS: 300, setRestS: 360 } }, ctx).flu)
-      .toBeCloseTo(logged);
+  it('reclassifies old logs without mutation and applies optional feeling factors', () => {
+    const old = session({ fingerLoad: 172, restrictedGripLoad: 60, sets: [set({})] });
+    const copy = structuredClone(old);
+    expect(relativeLoggedLoad(old, ctx).flu).toBe(5);
+    expect(relativeLoggedLoad({ ...old, review: { feeling: 'easier' } }, ctx).flu).toBe(4);
+    expect(relativeLoggedLoad({ ...old, review: { feeling: 'expected' } }, ctx).flu).toBe(5);
+    expect(relativeLoggedLoad({ ...old, review: { feeling: 'harder' } }, ctx).flu).toBe(6);
+    const newer = session({ relativeFingerLoadBase: 10, fingerLoad: 10 });
+    const dated = toDatedLoads([old, newer], ctx);
+    expect(dated.map((load) => load.fingerLoad)).toEqual([5, 10]);
+    expect(fingerCapsForWeek(dated, '2026-11-23', null).weeklyFingerCap).toBe(16.5);
+    expect(old).toEqual(copy);
   });
 
   it('smaller edges weigh more (sqrt rule, clamped)', () => {
@@ -224,9 +218,9 @@ const seed: ColdStartSeed = {
   sessionsPerWeek: 3, avgDurationMin: 90, avgSessionRPE: 7,
   fingerSessionsPerWeek: 3, fingerMinutesPerSession: 12, fingerIntensity: 'high', seededAt: '2026-11-01',
 };
-// seed: global 1890/week = 270/day ; finger 3 x 12 x 60 x 0.8 / 10 = 172.8/week
+// seed: global 1890/week; finger 3 x 8 = 24/week
 
-function regularWeeks(start: string, weeks: number, global = 630, finger = 57.6): DatedLoad[] {
+function regularWeeks(start: string, weeks: number, global = 630, finger = 7): DatedLoad[] {
   const out: DatedLoad[] = [];
   for (let w = 0; w < weeks; w++) for (const d of [1, 3, 5]) out.push({ date: addDays(start, w * 7 + d), globalLoad: global, fingerLoad: finger, restrictedGripLoad: 0 });
   return out;
@@ -278,28 +272,29 @@ describe('week-on-week and caps', () => {
     expect(w.fingerFlag).toBe(false);
     const first = weekOnWeek([{ date: '2026-11-03', globalLoad: 1900, fingerLoad: 220, restrictedGripLoad: 0 }], '2026-11-03', seed);
     expect(first.previous.global).toBe(1890);
-    expect(first.fingerFlag).toBe(true); // 220 vs 172.8 = +27 %
+    expect(first.fingerFlag).toBe(true);
   });
 
   it('caps next-week finger load at +10 % of the habitual level', () => {
-    const loads = regularWeeks('2026-10-05', 6); // 172.8 FLU/week
+    const loads = regularWeeks('2026-10-05', 6); // 21 FLU/week
     const caps = fingerCapsForWeek(loads, '2026-11-16', { ...seed, seededAt: '2026-10-05' });
-    expect(caps.weeklyFingerCap > 172.8 && caps.weeklyFingerCap <= 190.1).toBe(true);
+    expect(caps.weeklyFingerCap).toBeGreaterThanOrEqual(21);
+    expect(caps.weeklyFingerCap).toBeLessThanOrEqual(25);
     expect(caps.weeklyRestrictedCap >= caps.weeklyFingerCap * 0.05 - 0.05).toBe(true); // 5 % floor (rounded to 0.1)
     expect(caps.weeklyRestrictedCap <= caps.weeklyFingerCap * 0.25).toBe(true);
   });
 
   it('after a deload week the cap returns to the chronic level, not the deload level', () => {
-    const loads = [...regularWeeks('2026-10-05', 5), ...regularWeeks('2026-11-09', 1, 300, 20)];
+    const loads = [...regularWeeks('2026-10-05', 5), ...regularWeeks('2026-11-09', 1, 300, 2)];
     const caps = fingerCapsForWeek(loads, '2026-11-16', { ...seed, seededAt: '2026-10-05' });
     expect(caps.basis).toBe('chronic');
-    expect(caps.weeklyFingerCap > 100).toBe(true);
+    expect(caps.weeklyFingerCap).toBeGreaterThan(15);
   });
 
   it('cold-start cap uses the seeded week while calibrating', () => {
     const caps = fingerCapsForWeek([], '2026-11-09', seed);
     expect(caps.basis).toBe('cold_start');
-    expect(caps.weeklyFingerCap).toBe(190.1);
+    expect(caps.weeklyFingerCap).toBe(25);
   });
 });
 
@@ -310,11 +305,11 @@ describe('projection', () => {
     const p = projectACWR(loads, planned, '2026-11-15', '2026-11-21', { ...seed, seededAt: '2026-09-07' });
     expect(p.warning).toBe(true);
     expect(p.peakFinger!.ratio > 1.3).toBe(true);
-    const calm = projectACWR(loads, [{ date: '2026-11-17', globalLoad: 630, fingerLoad: 57.6, restrictedGripLoad: 0 }], '2026-11-15', '2026-11-21', { ...seed, seededAt: '2026-09-07' });
+    const calm = projectACWR(loads, [{ date: '2026-11-17', globalLoad: 630, fingerLoad: 7, restrictedGripLoad: 0 }], '2026-11-15', '2026-11-21', { ...seed, seededAt: '2026-09-07' });
     expect(calm.warning).toBe(false);
   });
 
   it('toDatedLoads ignores tombstones', () => {
-    expect(toDatedLoads([session({ deleted: true }), session({ globalLoad: 5 })])).toHaveLength(1);
+    expect(toDatedLoads([session({ deleted: true }), session({ globalLoad: 5 })], ctx)).toHaveLength(1);
   });
 });

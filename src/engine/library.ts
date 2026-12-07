@@ -43,7 +43,7 @@ export function buildLoadContext(profile: ProfileEntry, benchmarks: BenchmarkRes
     maxHangAddedKg: benchmarkValue(latest, 'max_hang_20mm_10s_hc'),
     exercise: (id) => {
       const e = lib.get(id);
-      return e ? { category: e.category, fingerIntensity: e.fingerIntensity, defaultGrip: e.defaultGrip, edgeMm: e.edgeMm } : undefined;
+      return e ? { category: e.category, fingerIntensity: e.fingerIntensity, defaultGrip: e.defaultGrip, edgeMm: e.edgeMm, equipment: e.equipment } : undefined;
     },
     grades: {
       sportRedpoint: profile.gradeSportRedpoint,

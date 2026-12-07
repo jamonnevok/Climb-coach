@@ -9,6 +9,7 @@ import { Repo } from '../src/data/repo';
 import { Services } from '../src/app/services';
 import { StoreProvider } from '../src/ui/store';
 import { App } from '../src/ui/App';
+import { SessionReview } from '../src/ui/components/forms';
 import { TodayPage } from '../src/ui/pages/Today';
 import { PlanPage } from '../src/ui/pages/Plan';
 import { SessionPage } from '../src/ui/pages/Session';
@@ -39,6 +40,15 @@ function pages(extra: [string, JSX.Element][] = []): [string, JSX.Element][] {
 }
 
 describe('UI smoke', () => {
+  it('renders the optional two-question review and suggests pain logging for tenderness', () => {
+    const empty = renderToString(<SessionReview review={{}} onChange={() => {}} />);
+    expect(empty).toContain('How did it feel? (optional)');
+    expect(empty).toContain('Fingers afterwards? (optional)');
+    expect(empty).not.toContain('Consider logging pain');
+    const tender = renderToString(<SessionReview review={{ fingers: 'tender' }} onChange={() => {}} />);
+    expect(tender).toContain('Consider logging pain');
+  });
+
   it('renders every page on empty and seeded data', async () => {
     const svc = new Services(new Repo(new MemoryStorage(), () => now), () => now);
     await svc.boot();

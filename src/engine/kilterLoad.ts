@@ -159,7 +159,7 @@ function estimateProblem(
     explanations.push('Sparse recent board-send history; profile/cold-start grade is used conservatively.');
   }
   if (fluBeforeCap > estimateConfig.maxRecordFlu) {
-    explanations.push(`Estimate capped at ${estimateConfig.maxRecordFlu} FLU per problem.`);
+    explanations.push(`Raw estimate capped at ${estimateConfig.maxRecordFlu} FLU per problem before display scaling.`);
   }
   return {
     climbId: climb.id,

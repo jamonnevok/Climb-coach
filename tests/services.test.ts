@@ -7,6 +7,7 @@ import { buildColdStartSeed, SUGGESTED_COLD_START } from '../src/engine/coldStar
 import { allSessions } from '../src/engine/planOps';
 import { buildLibrary } from '../src/engine/library';
 import { analyseInjuries } from '../src/engine/injuryPatterns';
+import { estimatePlannedSession } from '../src/engine/load';
 import { addDays } from '../src/lib/dates';
 import { BENCHMARKS } from './fixtures';
 import type { InjuryEpisode, PlannedItem, PlannedSession } from '../src/data/schema';
@@ -55,6 +56,45 @@ function containsAnyExercise(sessions: PlannedSession[], ids: string[]): boolean
 }
 
 describe('services end-to-end', () => {
+  it('saves an optional review and snapshots the retained guided work', async () => {
+    const { svc } = await seeded();
+    const plan = await svc.generatePlan();
+    const planned = allSessions(plan).find((s) => s.items.some((i) => buildLibrary().get(i.exerciseId)?.category === 'finger'))!;
+    const skipped = planned.items.filter((item) => buildLibrary().get(item.exerciseId)?.category === 'finger');
+    const { d } = await svc.derived();
+    const retained = { ...planned, items: planned.items.filter((item) => !skipped.includes(item)) };
+    const expected = estimatePlannedSession(retained, d.ctx).fingerLoad;
+    const guided = await svc.saveSession({
+      date: planned.date, startedAt: null, kind: planned.kind, plannedSessionId: planned.id,
+      durationMin: 60, sessionRPE: 6, location: 'gym', source: 'guided', sets: [],
+      globalLoad: 0, fingerLoad: 0, restrictedGripLoad: 0,
+      review: { feeling: 'harder', fingers: 'tender' },
+    }, [], skipped.map((item) => item.id));
+    expect(guided.fingerLoad).toBeCloseTo(Math.round(expected * 12) / 10);
+    expect(guided.review?.fingers).toBe('tender');
+    const quick = await svc.saveSession({
+      date: planned.date, startedAt: null, kind: 'technique', durationMin: 60, sessionRPE: 5,
+      location: 'gym', source: 'quick', sets: [], globalLoad: 0, fingerLoad: 0, restrictedGripLoad: 0,
+    });
+    expect(quick.fingerLoad).toBe(5);
+    expect(quick.review).toBeUndefined();
+  });
+
+  it('keeps an explicitly chosen quick-log stimulus when a climb is added', async () => {
+    const { svc, repo } = await seeded();
+    const quick = await svc.saveSession({
+      date: '2026-11-23', startedAt: null, kind: 'training', durationMin: 60, sessionRPE: 6,
+      location: 'gym', source: 'quick', sets: [], globalLoad: 0, fingerLoad: 0, restrictedGripLoad: 0,
+      relativeFingerLoadBase: 10, relativeLoadManual: true, review: { feeling: 'easier' },
+    });
+    expect(quick.fingerLoad).toBe(8);
+    await svc.saveClimb({
+      sessionLogId: quick.id, date: quick.date, discipline: 'boulder', grade: '6B', style: 'attempt',
+      angle: 'overhang', setting: 'board', grips: [], attempts: 2,
+    });
+    expect((await repo.list('sessions')).find((session) => session.id === quick.id)?.fingerLoad).toBe(8);
+  });
+
   it('boot -> generate -> validate -> target-matched work stays and comfortable repeated work can progress', async () => {
     const { svc, setNow } = await seeded();
     const plan = await svc.generatePlan();

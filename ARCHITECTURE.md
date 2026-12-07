@@ -114,7 +114,8 @@ the CSV's local timestamps are discarded by normalization and cannot reliably id
 
 The export does not measure force, grip/hold size, actual finger-contact time, time-under-tension,
 or session RPE. The estimate is coaching guidance, not measured finger force or pulley/tendon load.
-Stats displays it separately with possible same-day manual-session overlap; it is deliberately not
+Stats scales its display by the configured relative-scale factor and displays it separately with
+possible same-day manual-session overlap; it is deliberately not
 added to `SessionLog.fingerLoad`, weekly logged-load totals, ACWR, caps, or injury-pattern history.
 An estimate above the configured daily warning threshold during an active restriction that pauses
 normal finger loading is surfaced on Today and Body as an inconsistency to review; it cannot change
@@ -123,19 +124,24 @@ or loosen recovery constraints and does not diagnose injury.
 ## Key algorithms (one line each)
 
 - **Global load** = sRPE (0–10) × minutes (Foster 2001).
-- **Finger load (FLU)** = seconds under finger load × relative intensity × grip factor × edge factor ÷ 10;
-  logged-session climbing estimated from climbs (tries × 0.4 min / burns × 2.5 min, grade-relative intensity);
-  imported Kilter estimates are a separate source and are not included in ACWR.
+- **Finger load (FLU)** is a configurable relative session-type estimate: board + hangs 10,
+  limit bouldering 9, board 8, climbing, hangboard or outdoor 5, strength or finger recovery 1,
+  other recovery 0. Deloads use the volume factor. Optional easier/expected/harder reviews multiply
+  logged load by 0.8/1/1.2. Older logs are reclassified from their exercises and linked climbs without
+  rewriting records; stored historical FLU is not mixed into trends or caps. Quick logs can specify
+  a main stimulus when their general session type is insufficient. Imported Kilter estimates
+  are a separate, display-scaled source and are not included in ACWR.
 - **ACWR** = EWMA 7 d / EWMA 28 d, λ = 2/(N+1), daily series incl. rest days; seeded by the onboarding
   "typical week"; *calibrating* for 28 days. Separate global, finger and restricted-grip channels.
-- **Finger cap** for a week = max(previous week, chronic × 7) × 1.10; restricted grips ≤ 25 % of it.
+- **Finger cap** for a week = max(previous week, chronic × 7) × 1.10, capped at 25 relative FLU;
+  restricted grips remain capped separately (at most 5 FLU).
 - **Plan**: macro blocks → week templates → loads from latest benchmarks → day scheduler
   (no back-to-back high-finger days, ≥ 2 days between max sessions) → caps trim lowest-priority items.
 - **Active injury**: future planned sessions are reconciled from their stored baseline into the single current plan; stage-specific recovery work and safe time reallocation are recomputed from that baseline, while past and completed sessions remain unchanged. Adapted sessions carry an explicit marker and derive their titles from effective exercise categories.
 - **Adaptation**: missed → reschedule within week or drop; ≥ 2 of 5 triggers → early deload;
   readiness → lighter / rest / finger downgrade; pain traffic light → modify / stop / physio.
   All are proposals; `applyProposal` applies them only after a tap and logs a plan version.
-- **Progression philosophy**: Climb Coach optimizes for sustainable consistency. Progressive overload is proposed only when the current prescription is demonstrably well tolerated and easier than intended. It requires completed work below target RPE, enough exposures for the exercise stress level, no pain/injury/readiness/load/deload block, and explicit user approval. Repeating the same productive prescription is a valid outcome; accepted progression and explicit Keep decisions survive refresh and appropriate plan rebuild behavior.
+- **Progression philosophy**: Climb Coach optimizes for sustainable consistency. Progressive overload is proposed only when the current prescription is demonstrably well tolerated and easier than intended. A completed exposure reviewed as easier also counts as comfortable; harder or tender holds progression. Enough exposures, no pain/injury/readiness/load/deload block, and explicit user approval are still required. Repeating the same productive prescription is a valid outcome; accepted progression and explicit Keep decisions survive refresh and appropriate plan rebuild behavior.
 
 ## Testing
 

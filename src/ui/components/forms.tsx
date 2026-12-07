@@ -1,10 +1,12 @@
 /** Data-entry sheets: check-in, sleep, quick log, climb, benchmark, pain. */
 import { useState } from 'react';
 import { RED_FLAG_LABELS } from '../../engine/pain';
-import { FRONT_LEVER_LEVELS, type Angle, type BenchmarkType, type BodyLocation, type ClimbLog, type Grip, type PainMoment, type PainSituation, type RedFlag, type Scale5, type SessionKind } from '../../data/schema';
+import { FRONT_LEVER_LEVELS, type Angle, type BenchmarkType, type BodyLocation, type ClimbLog, type Grip, type PainMoment, type PainSituation, type RedFlag, type Scale5, type SessionKind, type SessionLog } from '../../data/schema';
 import { FONT_GRADES, SPORT_GRADES } from '../../lib/grades';
 import { estimate1RMAdded } from '../../engine/assessment';
+import { thresholds } from '../../config';
 import { useStore } from '../store';
+import { navigate } from '../router';
 import { GRIP_LABELS, SESSION_KIND_LABELS } from '../format';
 import { Button, Field, NumberInput, Scale10Input, Scale5Input, Segmented, Sheet, Stepper } from './ui';
 
@@ -91,6 +93,20 @@ export function SleepSheet({ open, onClose }: { open: boolean; onClose: () => vo
 
 /* ---------------- Quick log (unplanned / other sport) ---------------- */
 
+export function SessionReview({ review, onChange }: { review: NonNullable<SessionLog['review']>; onChange: (review: NonNullable<SessionLog['review']>) => void }) {
+  return (
+    <div className="space-y-3">
+      <Field label="How did it feel? (optional)">
+        <Segmented<'' | NonNullable<NonNullable<SessionLog['review']>['feeling']>> value={review.feeling ?? ''} onChange={(feeling) => { if (feeling) onChange({ ...review, feeling }); }} options={[{ value: 'easier', label: 'Easier' }, { value: 'expected', label: 'As expected' }, { value: 'harder', label: 'Harder' }]} />
+      </Field>
+      <Field label="Fingers afterwards? (optional)">
+        <Segmented<'' | NonNullable<NonNullable<SessionLog['review']>['fingers']>> value={review.fingers ?? ''} onChange={(fingers) => { if (fingers) onChange({ ...review, fingers }); }} options={[{ value: 'fresh', label: 'Fresh' }, { value: 'normal', label: 'Normal' }, { value: 'tender', label: 'Tender' }]} />
+      </Field>
+      {review.fingers === 'tender' && <p className="text-sm text-warn">Tender fingers? Consider logging pain after saving; it is optional.</p>}
+    </div>
+  );
+}
+
 export function QuickLogSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { svc, run, d } = useStore();
   const [date, setDate] = useState(d.today);
@@ -100,7 +116,36 @@ export function QuickLogSheet({ open, onClose }: { open: boolean; onClose: () =>
   const [sport, setSport] = useState('');
   const [fingerMin, setFingerMin] = useState<number | null>(null);
   const [notes, setNotes] = useState('');
+  const [review, setReview] = useState<NonNullable<SessionLog['review']>>({});
+  const [stimulus, setStimulus] = useState('');
+  const relative = thresholds.relativeFingerLoad;
+  const stimulusOptions = [
+    { value: 'boardHangboard', label: 'Board + hangboard' },
+    { value: 'limitBouldering', label: 'Limit bouldering' },
+    { value: 'board', label: 'Board climbing' },
+    { value: 'climbing', label: 'Routes / climbing gym' },
+    { value: 'hangboard', label: 'Hangboard' },
+    { value: 'outdoor', label: 'Outdoor' },
+    { value: 'strength', label: 'Strength / pulling' },
+    { value: 'recoveryLoading', label: 'Finger recovery' },
+    { value: 'recovery', label: 'Mobility / recovery without finger loading' },
+  ] as const;
+  const selectedStimulus = stimulusOptions.find((option) => option.value === stimulus);
   const kinds: SessionKind[] = ['free', 'training', 'technique', 'projecting', 'outdoor', 'other_sport'];
+  const save = (logPain: boolean) => void run(async () => {
+    await svc.saveSession({
+      date, startedAt: null, kind, durationMin: dur, sessionRPE: rpe ?? 5,
+      location: kind === 'outdoor' ? 'outdoor' : 'gym', sets: [],
+      climbingFingerMin: fingerMin ?? undefined, globalLoad: 0, fingerLoad: 0,
+      restrictedGripLoad: 0, source: 'quick',
+      relativeFingerLoadBase: selectedStimulus ? relative[selectedStimulus.value] : undefined,
+      relativeLoadManual: selectedStimulus ? true : undefined,
+      otherSportName: kind === 'other_sport' ? sport : undefined,
+      notes: notes || undefined, review,
+    });
+    onClose();
+    if (logPain) navigate('body/cooldown');
+  }, 'Session logged');
   return (
     <Sheet open={open} onClose={onClose} title="Quick log">
       <div className="space-y-4">
@@ -116,6 +161,12 @@ export function QuickLogSheet({ open, onClose }: { open: boolean; onClose: () =>
             ))}
           </select>
         </Field>
+        <Field label="Main finger stimulus (optional)" hint="Choose this when the session type alone does not describe the work.">
+          <select value={stimulus} onChange={(e) => setStimulus(e.target.value)}>
+            <option value="">From session type</option>
+            {stimulusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </Field>
         {kind === 'other_sport' && (
           <Field label="Sport">
             <input value={sport} onChange={(e) => setSport(e.target.value)} placeholder="e.g. running" />
@@ -128,39 +179,21 @@ export function QuickLogSheet({ open, onClose }: { open: boolean; onClose: () =>
           <Scale10Input value={rpe} onChange={setRpe} />
         </Field>
         {kind !== 'other_sport' && (
-          <Field label="Minutes actually on holds (optional)" hint="Improves the finger-load estimate. Leave empty to estimate from climbs or session type.">
+          <Field label="Minutes actually on holds (optional)" hint="Saved for reference; relative FLU uses the session type.">
             <NumberInput value={fingerMin} onChange={setFingerMin} min={0} />
           </Field>
         )}
         <Field label="Notes">
           <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </Field>
+        <SessionReview review={review} onChange={setReview} />
         <Button
           className="w-full"
-          onClick={() =>
-            void run(async () => {
-              await svc.saveSession({
-                date,
-                startedAt: null,
-                kind,
-                durationMin: dur,
-                sessionRPE: rpe ?? 5,
-                location: kind === 'outdoor' ? 'outdoor' : 'gym',
-                sets: [],
-                climbingFingerMin: fingerMin ?? undefined,
-                globalLoad: 0,
-                fingerLoad: 0,
-                restrictedGripLoad: 0,
-                source: 'quick',
-                otherSportName: kind === 'other_sport' ? sport : undefined,
-                notes: notes || undefined,
-              });
-              onClose();
-            }, 'Session logged')
-          }
+          onClick={() => save(false)}
         >
           Save
         </Button>
+        {review.fingers === 'tender' && <Button tone="ghost" className="w-full" onClick={() => save(true)}>Save and log pain</Button>}
       </div>
     </Sheet>
   );
